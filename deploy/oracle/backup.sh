@@ -18,32 +18,26 @@ docker compose -f deploy/oracle/compose.yaml exec -T postgres \
 mv "${partial}" "${filename}"
 chmod 600 "${filename}"
 
+# Offsite copy: encrypted with the owner's public key, then checked in the
+# bucket (offsite-put.sh). Its settings live in a private env file on the
+# server. A failed copy keeps the local backup and makes this job fail visibly.
+offsite_env="${ACE_OFFSITE_ENV:-${HOME:-/home/ubuntu}/ace-tools/offsite.env}"
+if [[ -r "${offsite_env}" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "${offsite_env}"
+  set +a
+fi
+offsite_failed=0
 if [[ -n "${OCI_BACKUP_BUCKET:-}" ]]; then
-  max_remote_bytes="${ACE_BACKUP_MAX_REMOTE_BYTES:-16106127360}"
-  stored_bytes="$(
-    oci os object list \
-      --bucket-name "${OCI_BACKUP_BUCKET}" \
-      --all \
-      --query 'sum(data[].size)' \
-      --raw-output
-  )"
-  [[ "${stored_bytes}" == "null" ]] && stored_bytes=0
-  local_bytes="$(stat -c %s "${filename}")"
-  if [[ ! "${stored_bytes}" =~ ^[0-9]+$ || ! "${max_remote_bytes}" =~ ^[0-9]+$ ]]; then
-    printf 'remote upload skipped: backup byte totals were not numeric\n' >&2
-    exit 1
-  fi
-  if (( stored_bytes + local_bytes > max_remote_bytes )); then
-    printf 'remote upload skipped: ACE backup ceiling would be exceeded\n' >&2
-  else
-    oci os object put \
-      --bucket-name "${OCI_BACKUP_BUCKET}" \
-      --name "$(basename "${filename}")" \
-      --file "${filename}" \
-      --force
+  if ! "${project_dir}/deploy/oracle/offsite-put.sh" "${filename}" "nightly/$(basename "${filename}").gpg" Standard; then
+    offsite_failed=1
+    printf 'offsite copy failed; the local backup is kept\n' >&2
   fi
 fi
 
-find "${backup_dir}" -type f -name 'ace-*.dump.gz' -mtime +14 -delete
+# Only the nightly dumps at the top level; release folders keep their own files.
+find "${backup_dir}" -maxdepth 1 -type f -name 'ace-*.dump.gz' -mtime +14 -delete
 trap - EXIT
 printf 'backup written: %s\n' "${filename}"
+exit "${offsite_failed}"
