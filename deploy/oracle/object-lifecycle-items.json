@@ -2,14 +2,20 @@
   {
     "action": "DELETE",
     "isEnabled": true,
-    "name": "delete-ace-backups-after-14-days",
+    "name": "delete-nightly-after-15-days",
     "objectNameFilter": {
-      "exclusionPatterns": [],
-      "inclusionPatterns": [],
-      "inclusionPrefixes": ["ace-"]
+      "inclusionPrefixes": ["nightly/"]
     },
     "target": "objects",
-    "timeAmount": 14,
+    "timeAmount": 15,
+    "timeUnit": "DAYS"
+  },
+  {
+    "action": "ABORT",
+    "isEnabled": true,
+    "name": "abort-unfinished-uploads-after-2-days",
+    "target": "multipart-uploads",
+    "timeAmount": 2,
     "timeUnit": "DAYS"
   }
 ]

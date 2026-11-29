@@ -8,6 +8,14 @@
 > Read this when: you deploy, restart, debug the scheduler, or write browser tests.
 
 
+## Server disk, nightly backup job and offsite backups (2026-11-28 Pacific)
+
+Problem: the server disk reached 91%. Cause: every restore drill since Chat 1 ran a throwaway PostgreSQL container and removed it with `docker rm -f`, which leaves the container's anonymous data volume (about 3.5 GB each, 14 of them); release-folder dumps are never pruned (about 0.8 GB each). Fix: with the owner's yes, the 14 dangling volumes were deleted by exact ID after proving each unused, matched to its drill's start to the second, and its source dump still on disk; services, data, backups and settings were compared before and after. The reusable drill scripts now use `docker rm -f -v`. Lesson: after any drill, `docker volume ls -q -f dangling=true` must be empty.
+
+Problem: `ace-backup.service` had exited 1 every night since about 2026-10-30 while still writing complete dumps. Cause: its 14-day cleanup (`find ... -delete`) searched into release folders and hit two folders owned by a container user ("Permission denied", `set -e`). Fix: `-maxdepth 1`. Lesson: a job that always fails hides real failures; check `systemctl show ace-backup.service -p Result`.
+
+OPS-02: encrypted offsite copies in a private Object Storage bucket, set up with the owner and live since 2026-11-29 (see `deploy/oracle/README.md` and Backups in `ACE_NEXT_KNOWLEDGE.md`). A free-tier account refuses uploads past its 20 GB limit with `StorageLimitExceeded`; the upgrade to Pay As You Go lifts it, a few hours after the owner adds a card. Failed multipart uploads leave unfinished uploads that use space: abort them (the bucket also aborts them after two days). Old local dumps are removed only after a fresh check hashes each file again and compares it with the bucket copy's recorded fingerprint, size and tier, and the removal rechecks each file's size, time and inode and the bucket copy just before removing it (75 removed on 2026-11-29, disk 62% to 35%). Lesson: a one-shot copy of many files should skip what is already stored, so a rerun after a refusal is safe.
+
 ## Interview invitation headline web-only release LIVE (2026-10-31 Pacific)
 
 Owner-approved exact tested web `1eb2808` activated at
