@@ -44,8 +44,10 @@ from backend.app.coverage.host_policy import (
     sync_hosts,
     without_refused_hosts,
 )
+from backend.app.coverage.capacity import capacity_report
 from backend.app.coverage.leads import (
     check_due_leads,
+    names_budget,
     sync_leads,
 )
 from backend.app.coverage.missed_boards import fix_latest_run
@@ -840,9 +842,35 @@ def main(
 
             return added
 
+        # Thirty names a run while ACE keeps up, five while it is behind
+        # (owner, 2026-12-02); a capacity read that fails counts as behind.
+        try:
+            with SessionLocal() as session:
+                keeping_up = bool(
+                    capacity_report(
+                        session,
+                        now=now_utc(),
+                    )["keeping_up"]
+                )
+
+        except Exception:
+            LOGGER.warning(
+                "lead_capacity_unavailable",
+                exc_info=True,
+            )
+
+            keeping_up = None
+
+        names_per_run = names_budget(
+            keeping_up
+        )
+
+        started = time.monotonic()
+
         checked = check_due_leads(
             SessionLocal,
             now=now_utc,
+            names_per_run=names_per_run,
             assess_board=assess_board,
             register_board=(
                 add_board
@@ -864,7 +892,8 @@ def main(
                 "lead_ledger_updated "
                 "leads=%d leads_new=%d hosts_new=%d hosts_checked=%d "
                 "boards_read=%d names_searched=%d refused=%d deferred=%d "
-                "added=%d states=%s"
+                "added=%d states=%s names_budget=%d keeping_up=%s "
+                "check_seconds=%.1f stopped_early=%s"
             ),
             synced.total,
             synced.created,
@@ -876,6 +905,10 @@ def main(
             checked.deferred,
             checked.added,
             checked.states,
+            names_per_run,
+            keeping_up,
+            time.monotonic() - started,
+            checked.stopped_early,
         )
 
     def fix_missed_boards() -> None:

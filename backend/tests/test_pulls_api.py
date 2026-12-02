@@ -269,6 +269,8 @@ def test_attempts_failures_and_repeat_reads_are_counted_apart() -> None:
     assert activity.poll_attempts == 5
     assert activity.succeeded == 2
     assert activity.failed == 2
+    # Neither board had failed for long, so both still make the pull "Partial".
+    assert activity.failed_new == 2
     assert activity.postings == 20
 
     # Nothing attempted after the window closed counts in the next one.
@@ -281,8 +283,8 @@ def test_recorded_attempts_are_never_lowered() -> None:
 
     run = PollSessionRecord(sources_attempted=None, poll_attempts=None, failed_checks=None)
 
-    record_attempts(run, SimpleNamespace(sources_attempted=30, poll_attempts=41, failed=3))
-    record_attempts(run, SimpleNamespace(sources_attempted=4, poll_attempts=4, failed=0))
+    record_attempts(run, SimpleNamespace(sources_attempted=30, poll_attempts=41, failed=5, failed_new=3))
+    record_attempts(run, SimpleNamespace(sources_attempted=4, poll_attempts=4, failed=1, failed_new=0))
 
     assert (run.sources_attempted, run.poll_attempts, run.failed_checks) == (30, 41, 3)
 

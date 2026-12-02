@@ -158,7 +158,12 @@ DEFAULT_NETWORK_FILE = Path(__file__).resolve().parents[1] / "discovery" / "netw
 # company by name is many.
 BOARDS_PER_RUN = 40
 PAGED_PER_RUN = 2
-NAMES_PER_RUN = 5
+# Thirty names a run since 2026-12-02 (owner): a name search measured 4 to
+# 10 seconds and about fifty requests over about fifteen sites, and about
+# 8,000 name-only leads (mostly visa filings) waited, 33 days at five a run.
+# While the "Can ace keep up?" box says ACE is behind, five (names_budget).
+NAMES_PER_RUN = 30
+NAMES_PER_RUN_BEHIND = 5
 SECONDS_PER_RUN = 600.0
 PAUSE_SECONDS = 0.5
 BOARDS_PER_LEAD = 3
@@ -685,6 +690,15 @@ class CheckSummary:
     added: int = 0
     stopped_early: bool = False
     states: dict[str, int] = field(default_factory=dict)
+
+
+def names_budget(keeping_up: bool | None) -> int:
+    """Names to search this run: the full pace only while ACE keeps up.
+
+    ``None`` (the capacity read failed) is treated as behind.
+    """
+
+    return NAMES_PER_RUN if keeping_up else NAMES_PER_RUN_BEHIND
 
 
 def check_due_leads(

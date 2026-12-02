@@ -745,7 +745,9 @@ class PollSessionRecord(Base):
     # sources_attempted: distinct boards with any finished attempt.
     # poll_attempts: every finished attempt, so one board polled three
     # times counts three. failed_checks: distinct boards with at least
-    # one failed or refused attempt; a board that failed and then
+    # one failed or refused attempt while they were reading fine (a good
+    # read within a day; since 2026-12-02 boards already known to fail and
+    # a platform's own pause are left out); a board that failed and then
     # succeeded in the same window is counted here and in
     # boards_checked, so the two may sum past sources_attempted.
     sources_attempted: Mapped[int | None] = mapped_column(
