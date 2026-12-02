@@ -202,6 +202,15 @@ def read_targets(
             return ()
         return (HostTarget(host, "ats", ("/sitemap.xml", "/jobs/1/example/job")),)
 
+    if source_type == "teamtailor":
+        try:
+            from backend.app.adapters.teamtailor import site_host
+
+            host = site_host(account)
+        except ValueError:
+            return ()
+        return (HostTarget(host, "ats", ("/jobs.rss", "/jobs")),)
+
     if source_type == "clearcompany":
         # The board page, then its career site's public list (a stand-in site id).
         board = account.strip().lower()

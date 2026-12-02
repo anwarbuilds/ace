@@ -43,6 +43,7 @@ _SITE_LABELS = {
     "icims": "iCIMS",
     "paylocity": "Paylocity",
     "clearcompany": "ClearCompany",
+    "teamtailor": "Teamtailor",
     "rippling": "Rippling",
     "workday": "Workday",
     "oracle_recruiting": "Oracle",

@@ -1400,6 +1400,11 @@ def board_jobs(
         markup = (fetch_text or _fetch_text)(site.sitemap) or ""
         return [{"id": item.external_id, "title": item.title, "url": item.url} for item in parse_sitemap(markup, site)]
 
+    if ref.source_type == "teamtailor":
+        from backend.app.adapters.teamtailor import board_rows as teamtailor_rows
+
+        return teamtailor_rows(fetch_text or _fetch_text, ref.token)
+
     if ref.source_type == "clearcompany":
         from backend.app.adapters.clearcompany import board_rows
 

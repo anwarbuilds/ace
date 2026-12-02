@@ -722,6 +722,37 @@ def _detect_clearcompany(
     )
 
 
+def _detect_teamtailor(
+    *,
+    host: str,
+    segments: tuple[
+        str,
+        ...,
+    ],
+) -> DetectedSourceIdentity | None:
+    """Detect Teamtailor career sites on <company>.teamtailor.com. A company's own domain cannot be told
+    from its address alone, so only Teamtailor's hosts are detected."""
+
+    from backend.app.adapters.teamtailor import RESERVED
+
+    if not host.endswith(".teamtailor.com"):
+        return None
+
+    company = host.removesuffix(".teamtailor.com")
+
+    if "." in company or company in RESERVED or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", company):
+        return None
+
+    if segments and segments[0].lower() not in ("jobs", "departments", "locations", "people", "connect"):
+        return None
+
+    return DetectedSourceIdentity(
+        source_type=SourceType.TEAMTAILOR,
+        source_account=host,
+        source_host=host,
+    )
+
+
 def _detect_rippling(
     *,
     host: str,
@@ -845,6 +876,7 @@ def detect_source_from_url(
         _detect_icims,
         _detect_paylocity,
         _detect_clearcompany,
+        _detect_teamtailor,
         # Last: it reads only the path, so every named host is tried first.
         _detect_successfactors,
     )

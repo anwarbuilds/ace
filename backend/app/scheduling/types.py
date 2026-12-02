@@ -60,6 +60,8 @@ class SourceType(StrEnum):
     # ClearCompany boards (DIS-09, Chat 9): the board page names its career
     # site, whose public list carries every posting with its description.
     CLEARCOMPANY = "clearcompany"
+    # Teamtailor career sites (DIS-09, Chat 9): one public feed a site.
+    TEAMTAILOR = "teamtailor"
     EIGHTFOLD = "eightfold"
     # Eightfold's newer product line, found on Amdocs. Kept as a
     # distinct source type rather than a branch inside EIGHTFOLD

@@ -485,6 +485,7 @@ def test_default_dispatcher_supports_all_implemented_sources() -> None:
                 SourceType.ICIMS,
                 SourceType.PAYLOCITY,
                 SourceType.CLEARCOMPANY,
+                SourceType.TEAMTAILOR,
                 SourceType.EIGHTFOLD,
                 SourceType.EIGHTFOLD_PCSX,
                 SourceType.RIPPLEMATCH,

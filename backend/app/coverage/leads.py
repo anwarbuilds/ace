@@ -227,6 +227,7 @@ _BOARD_LABELS = {
     "icims": "iCIMS",
     "paylocity": "Paylocity",
     "clearcompany": "ClearCompany",
+    "teamtailor": "Teamtailor",
 }
 
 

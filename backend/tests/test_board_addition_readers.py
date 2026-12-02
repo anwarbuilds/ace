@@ -34,6 +34,7 @@ BOARDS = {
     'icims': 'https://careers-birchlabs.icims.com/jobs/1/software-engineer-new-grad/job',
     'paylocity': 'https://recruiting.paylocity.com/Recruiting/Jobs/All/0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8',
     'clearcompany': 'https://apply.clearcompany.com/birchlabs?jobId=0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8',
+    'teamtailor': 'https://birchlabs.teamtailor.com/jobs/8000001-software-engineer-new-grad',
 }
 
 # A SuccessFactors careers site's job feed: its sitemap.xml (DIS-08), one posting per employer named.
@@ -91,6 +92,15 @@ def fetchers(reader, employers=()):
         return {'results': rows, 'jobPostings': rows}
 
     def page(url, **kwargs):
+        if reader == 'teamtailor' and url.endswith('/jobs.rss'):
+            # The feed names one company: the board's, or the other employer a conflict names.
+            name = employers[-1] if employers else 'Birch Labs'
+            items = ''.join(
+                f'<item><title>Software Engineer, New Grad</title><description>Build software.</description>'
+                f'<link>https://birchlabs.teamtailor.com/jobs/800000{n}-software-engineer-new-grad</link>'
+                f'<guid>g{n}</guid></item>' for n in range(1, 2))
+            return ('<?xml version="1.0"?><rss version="2.0" xmlns:tt="https://teamtailor.com/locations">'
+                    f'<channel><title>{name}</title>{items}</channel></rss>')
         if reader == 'clearcompany' and 'apply.clearcompany.com/' in url:
             return ('<title>Birch Labs &#x2013; Careers</title><script src="career-site.js" '
                     'data-site-id="0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8" data-default-source="CJB-0"></script>')
@@ -348,6 +358,13 @@ def test_unreviewed_structured_conflict_or_shared_board_never_gets_added(db, rea
         with patch.object(service, 'read_board_evidence', with_owner):
             result = add_source(db, text=url, fetch=fetch, post=post, fetch_text=page,
                 robots=lambda host: '', fetch_robots=lambda host: (404, ''), now=NOW)
+        if reader == 'teamtailor':
+            # A Teamtailor feed names no employer per opening, only its own company, so a pasted
+            # site cannot carry a structured conflict: it is added under the name its feed gives.
+            assert result.status == 'added'
+            [row] = db.scalars(select(JobSourceRecord)).all()
+            assert row.company_name == employers[-1]
+            return
         assert result.status == 'saved_looking'
     assert not any(row.enabled for row in db.scalars(select(JobSourceRecord)))
 

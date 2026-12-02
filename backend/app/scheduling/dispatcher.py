@@ -85,6 +85,9 @@ from backend.app.adapters.paylocity import (
 from backend.app.adapters.clearcompany import (
     fetch_clearcompany_jobs,
 )
+from backend.app.adapters.teamtailor import (
+    fetch_teamtailor_jobs,
+)
 from backend.app.adapters.google import (
     fetch_google_jobs,
 )
@@ -1589,7 +1592,7 @@ class SuccessFactorsSourceFetcher:
 
 
 class ListedBoardSourceFetcher:
-    """Dispatch adapter for boards that list, then describe each posting (BambooHR, Rippling; DIS-09).
+    """Dispatch adapter for boards read as one list (BambooHR, Rippling, Paylocity, ClearCompany, Teamtailor; DIS-09).
 
     Descriptions are fetched only for titles the gate could pass, and kept
     between polls in the shared reading store.
@@ -1631,6 +1634,13 @@ class ListedBoardSourceFetcher:
             detected_at=self._clock(),
             jobs=tuple(
                 jobs
+            ),
+            # A reader that may have stopped short says so (Teamtailor's
+            # guard); nothing is closed on such a read.
+            complete=getattr(
+                jobs,
+                "complete",
+                True,
             ),
         )
 
@@ -3020,6 +3030,12 @@ def build_default_source_dispatcher() -> (
                 ListedBoardSourceFetcher(
                     SourceType.CLEARCOMPANY,
                     fetcher=fetch_clearcompany_jobs,
+                )
+            ),
+            SourceType.TEAMTAILOR: (
+                ListedBoardSourceFetcher(
+                    SourceType.TEAMTAILOR,
+                    fetcher=fetch_teamtailor_jobs,
                 )
             ),
             SourceType.SUCCESSFACTORS: (
