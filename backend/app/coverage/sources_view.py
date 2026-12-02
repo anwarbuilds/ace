@@ -42,6 +42,7 @@ _SITE_LABELS = {
     "bamboohr": "BambooHR",
     "icims": "iCIMS",
     "paylocity": "Paylocity",
+    "clearcompany": "ClearCompany",
     "rippling": "Rippling",
     "workday": "Workday",
     "oracle_recruiting": "Oracle",

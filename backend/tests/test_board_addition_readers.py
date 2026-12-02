@@ -33,6 +33,7 @@ BOARDS = {
     'rippling': 'https://ats.rippling.com/birchlabs/jobs/0f9d1c2e-1111-4222-8333-944455556666',
     'icims': 'https://careers-birchlabs.icims.com/jobs/1/software-engineer-new-grad/job',
     'paylocity': 'https://recruiting.paylocity.com/Recruiting/Jobs/All/0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8',
+    'clearcompany': 'https://apply.clearcompany.com/birchlabs?jobId=0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8',
 }
 
 # A SuccessFactors careers site's job feed: its sitemap.xml (DIS-08), one posting per employer named.
@@ -65,6 +66,12 @@ def raw_job(reader):
 def fetchers(reader, employers=()):
     rows = [dict(raw_job(reader), hiringOrganization={'name': name}) for name in employers] or [raw_job(reader)]
     def fetch(url, **kwargs):
+        if reader == 'clearcompany':
+            listed = [{'id': f'0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e{n}', 'positionTitle': 'Software Engineer, New Grad',
+                       'locations': [{'city': 'Seattle', 'subdivision': 'WA', 'country': 'US'}],
+                       **({'hiringOrganization': {'name': name}} if employers else {})}
+                      for n, name in enumerate(employers or ('Birch Labs',))]
+            return {'results': listed, 'totalCount': len(listed)}
         if reader == 'bamboohr':
             return {'result': {'name': 'Birch Labs'}} if url.endswith('/company-info') else {'result': rows}
         if reader == 'rippling':
@@ -84,6 +91,9 @@ def fetchers(reader, employers=()):
         return {'results': rows, 'jobPostings': rows}
 
     def page(url, **kwargs):
+        if reader == 'clearcompany' and 'apply.clearcompany.com/' in url:
+            return ('<title>Birch Labs &#x2013; Careers</title><script src="career-site.js" '
+                    'data-site-id="0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8" data-default-source="CJB-0"></script>')
         if reader == 'paylocity' and '/Recruiting/Jobs/All/' in url:
             import json as _json
             rows = [{'JobId': str(n + 1), 'JobTitle': 'Software Engineer, New Grad', 'IsInternal': False,

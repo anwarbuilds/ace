@@ -82,6 +82,9 @@ from backend.app.adapters.rippling import (
 from backend.app.adapters.paylocity import (
     fetch_paylocity_jobs,
 )
+from backend.app.adapters.clearcompany import (
+    fetch_clearcompany_jobs,
+)
 from backend.app.adapters.google import (
     fetch_google_jobs,
 )
@@ -3011,6 +3014,12 @@ def build_default_source_dispatcher() -> (
                 ListedBoardSourceFetcher(
                     SourceType.PAYLOCITY,
                     fetcher=fetch_paylocity_jobs,
+                )
+            ),
+            SourceType.CLEARCOMPANY: (
+                ListedBoardSourceFetcher(
+                    SourceType.CLEARCOMPANY,
+                    fetcher=fetch_clearcompany_jobs,
                 )
             ),
             SourceType.SUCCESSFACTORS: (

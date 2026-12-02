@@ -226,6 +226,7 @@ _BOARD_LABELS = {
     "rippling": "Rippling",
     "icims": "iCIMS",
     "paylocity": "Paylocity",
+    "clearcompany": "ClearCompany",
 }
 
 

@@ -684,6 +684,44 @@ def _detect_paylocity(
     )
 
 
+def _detect_clearcompany(
+    *,
+    host: str,
+    segments: tuple[
+        str,
+        ...,
+    ],
+) -> DetectedSourceIdentity | None:
+    """Detect ClearCompany boards: apply.clearcompany.com/<board>, <board>.clearcompany.com/careers/...
+    (a posting's apply page) and the older <board>.hrmdirect.com, which forwards to the same board."""
+
+    from backend.app.adapters.clearcompany import RESERVED
+
+    board = None
+
+    if host == "apply.clearcompany.com":
+        board = segments[0].lower() if segments else None
+    elif host.endswith(".hrmdirect.com"):
+        board = host.removesuffix(".hrmdirect.com")
+    elif host.endswith(".clearcompany.com") and segments and segments[0].lower() == "careers":
+        board = host.removesuffix(".clearcompany.com")
+
+    if (
+        not board
+        or "." in board
+        or board in RESERVED
+        or board in ("www", "apply", "app", "api", "careers-api", "careers-content", "cc-client-cdn")
+        or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?", board)
+    ):
+        return None
+
+    return DetectedSourceIdentity(
+        source_type=SourceType.CLEARCOMPANY,
+        source_account=board,
+        source_host="apply.clearcompany.com",
+    )
+
+
 def _detect_rippling(
     *,
     host: str,
@@ -806,6 +844,7 @@ def detect_source_from_url(
         _detect_rippling,
         _detect_icims,
         _detect_paylocity,
+        _detect_clearcompany,
         # Last: it reads only the path, so every named host is tried first.
         _detect_successfactors,
     )

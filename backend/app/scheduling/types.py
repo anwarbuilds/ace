@@ -57,6 +57,9 @@ class SourceType(StrEnum):
     ICIMS = "icims"
     # Paylocity boards (DIS-09): a list on the board page, then each posting.
     PAYLOCITY = "paylocity"
+    # ClearCompany boards (DIS-09, Chat 9): the board page names its career
+    # site, whose public list carries every posting with its description.
+    CLEARCOMPANY = "clearcompany"
     EIGHTFOLD = "eightfold"
     # Eightfold's newer product line, found on Amdocs. Kept as a
     # distinct source type rather than a branch inside EIGHTFOLD

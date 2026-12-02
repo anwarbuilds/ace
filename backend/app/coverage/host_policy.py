@@ -202,6 +202,12 @@ def read_targets(
             return ()
         return (HostTarget(host, "ats", ("/sitemap.xml", "/jobs/1/example/job")),)
 
+    if source_type == "clearcompany":
+        # The board page, then its career site's public list (a stand-in site id).
+        board = account.strip().lower()
+        return (HostTarget("apply.clearcompany.com", "ats", (f"/{board}",)),
+                HostTarget("careers-api.clearcompany.com", "ats", ("/v1/00000000-0000-0000-0000-000000000000",)))
+
     if source_type == "paylocity":
         board = account.strip().lower()
         return (HostTarget("recruiting.paylocity.com", "ats",
