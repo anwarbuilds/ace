@@ -44,8 +44,10 @@ from backend.app.coverage.host_policy import (
     sync_hosts,
     without_refused_hosts,
 )
+from backend.app.coverage.capacity import capacity_report
 from backend.app.coverage.leads import (
     check_due_leads,
+    names_budget,
     sync_leads,
 )
 from backend.app.coverage.missed_boards import fix_latest_run
@@ -63,6 +65,7 @@ from backend.app.adapters.simplify import (
 from backend.app.adapters.workday import PACE as WORKDAY_PACE
 from backend.app.adapters.workday import PAGE_PACE as WORKDAY_PAGE_PACE
 from backend.app.scheduling.holds import HOLDS
+from backend.app.scheduling.lasting_holds import lasting_hold, remember_hold
 from backend.app.discovery.feed_links import (
     BOARDS_PER_RUN,
     find_unregistered_boards,
@@ -840,9 +843,35 @@ def main(
 
             return added
 
+        # Thirty names a run while ACE keeps up, five while it is behind
+        # (owner, 2026-12-02); a capacity read that fails counts as behind.
+        try:
+            with SessionLocal() as session:
+                keeping_up = bool(
+                    capacity_report(
+                        session,
+                        now=now_utc(),
+                    )["keeping_up"]
+                )
+
+        except Exception:
+            LOGGER.warning(
+                "lead_capacity_unavailable",
+                exc_info=True,
+            )
+
+            keeping_up = None
+
+        names_per_run = names_budget(
+            keeping_up
+        )
+
+        started = time.monotonic()
+
         checked = check_due_leads(
             SessionLocal,
             now=now_utc,
+            names_per_run=names_per_run,
             assess_board=assess_board,
             register_board=(
                 add_board
@@ -864,7 +893,8 @@ def main(
                 "lead_ledger_updated "
                 "leads=%d leads_new=%d hosts_new=%d hosts_checked=%d "
                 "boards_read=%d names_searched=%d refused=%d deferred=%d "
-                "added=%d states=%s"
+                "added=%d states=%s names_budget=%d keeping_up=%s "
+                "check_seconds=%.1f stopped_early=%s"
             ),
             synced.total,
             synced.created,
@@ -876,6 +906,10 @@ def main(
             checked.deferred,
             checked.added,
             checked.states,
+            names_per_run,
+            keeping_up,
+            time.monotonic() - started,
+            checked.stopped_early,
         )
 
     def fix_missed_boards() -> None:
@@ -1019,6 +1053,10 @@ def main(
         days.
         """
 
+        # A lasting Workday hold is written down again each run, in case a
+        # concurrent write to the same daily record dropped it.
+        HOLDS["workday"].record_lasting()
+
         # The daily score goes first: reading feed boards and leads can wait
         # on Workday's pace for hours, which made the Nov 17 score six hours
         # late and kept the Nov 18 one from running.
@@ -1151,6 +1189,29 @@ def main(
                 dark.dark_since.isoformat(),
                 recovery.diagnosis.outcome,
             )
+
+    # A Workday bot check's day is written down the moment it starts and read
+    # back here, so a restart never lifts it (owner, 2026-12-02).
+    def record_workday_hold(until: datetime) -> None:
+        with SessionLocal.begin() as session:
+            if not remember_hold(session, "workday", until=until, now=datetime.now(timezone.utc)):
+                LOGGER.warning("workday_hold_not_recorded reason=no_daily_record")
+
+    HOLDS["workday"].keep_lasting_with(record_workday_hold)
+
+    try:
+        with SessionLocal() as session:
+            held_until = lasting_hold(session, "workday", now=datetime.now(timezone.utc))
+    except Exception:
+        # Not knowing must not start Workday early: the log says so, and the
+        # first bot check holds it again.
+        LOGGER.exception("workday_hold_unreadable")
+        held_until = None
+
+    if held_until is not None:
+        now = datetime.now(timezone.utc)
+        HOLDS["workday"].hold_lasting((held_until - now).total_seconds(), now=now, record=False)
+        LOGGER.info("workday_hold_resumed until=%s", held_until.isoformat())
 
     # Workday's paces climb only while Workday answers, up to this top: one
     # for its job API, one for its career sites' sitemaps and posting pages.

@@ -67,6 +67,7 @@ from backend.app.scheduling.types import (
     SourceDefinition,
 )
 from backend.app.scheduling.holds import (
+    PlatformHeld,
     PlatformHold,
 )
 
@@ -102,6 +103,49 @@ REFUSAL_STATUSES = frozenset(
         405,
         429,
     }
+)
+
+
+# A board that has answered "not found" or an empty list on every read for a
+# day is asked every six hours, and after a week once a day (owner,
+# 2026-12-02): about two dozen gone boards were asked every five or fifteen
+# minutes, a thousand times each in four days. "Every read" is measured from
+# its last good read (source_states, kept across restarts) or, for a board
+# never read, from its first failure in this process. The first good read
+# puts it straight back on its plan. Nothing is ever closed on such an
+# answer: only a complete snapshot closes postings.
+GONE_STATUSES = frozenset(
+    {
+        404,
+        410,
+    }
+)
+
+GONE_SLOW_AFTER = timedelta(
+    days=1,
+)
+
+GONE_SLOW_SECONDS = 6 * 60 * 60
+
+GONE_DAILY_AFTER = timedelta(
+    days=7,
+)
+
+GONE_DAILY_SECONDS = 24 * 60 * 60
+
+# The words persistence raises for an empty answer (persistence/service.py),
+# matched rather than imported because this module keeps no database import.
+EMPTY_SNAPSHOT_WORDS = "empty source snapshot"
+
+
+# A failure marks a pull "Partial" only when its board was reading fine: a
+# good read within this window, or a board this process has not yet seen
+# failing that long. Boards already known to fail (gone boards, a platform
+# that refuses ACE for days), a platform's own pause (PlatformHeld) and a
+# "too many requests" answer are listed on Coverage and no longer mark every
+# pull (owner, 2026-12-02).
+NEW_FAILURE_WITHIN = timedelta(
+    days=1,
 )
 
 
@@ -263,6 +307,70 @@ def _refusal_status(
     return None
 
 
+
+def _gone_answer(
+    exc: BaseException,
+) -> str | None:
+    """"not_found" or "empty" when a failed poll's board answered that way.
+
+    Read off the exception and what it was raised from, like a refusal.
+    """
+
+    current: BaseException | None = exc
+
+    for _ in range(5):
+        if current is None:
+            return None
+
+        status = getattr(
+            getattr(
+                current,
+                "response",
+                None,
+            ),
+            "status_code",
+            None,
+        )
+
+        if status in GONE_STATUSES:
+            return "not_found"
+
+        if EMPTY_SNAPSHOT_WORDS in str(current):
+            return "empty"
+
+        current = (
+            current.__cause__
+            or current.__context__
+        )
+
+    return None
+
+
+def _held(
+    exc: BaseException,
+) -> bool:
+    """Whether a failed poll was never made because its platform is paused."""
+
+    current: BaseException | None = exc
+
+    for _ in range(5):
+        if current is None:
+            return False
+
+        if isinstance(
+            current,
+            PlatformHeld,
+        ):
+            return True
+
+        current = (
+            current.__cause__
+            or current.__context__
+        )
+
+    return False
+
+
 class RegistryReloader(Protocol):
     """Returns the current source registry, read fresh."""
 
@@ -388,6 +496,9 @@ class CheckActivity:
     failed: distinct boards with a failed or refused attempt. A board
     that failed and then succeeded counts in both, so succeeded plus
     failed can exceed sources_attempted.
+    failed_new: of those, boards that were reading fine when they failed
+    (NEW_FAILURE_WITHIN) and not held by their platform's pause: what makes
+    a pull "Partial".
     postings: postings held by the succeeded boards, each at its latest
     read.
     """
@@ -399,6 +510,8 @@ class CheckActivity:
     succeeded: int
 
     failed: int
+
+    failed_new: int
 
     postings: int
 
@@ -807,6 +920,36 @@ class SchedulerRuntime:
             datetime,
         ] = {}
 
+        # Boards that failed while reading fine (NEW_FAILURE_WITHIN): what a
+        # pull counts as "Partial".
+        self._last_failed_new: dict[
+            tuple[
+                object,
+                str,
+            ],
+            datetime,
+        ] = {}
+
+        # Each board's last good read, from source_states at start and then
+        # from this process's own reads; and when a board with no known good
+        # read first failed here. Together they say how long a board has
+        # failed (GONE_SLOW_AFTER, NEW_FAILURE_WITHIN).
+        self._last_good: dict[
+            tuple[
+                object,
+                str,
+            ],
+            datetime,
+        ] = {}
+
+        self._failing_since: dict[
+            tuple[
+                object,
+                str,
+            ],
+            datetime,
+        ] = {}
+
         self._resume_schedule(
             last_polled,
             wall_clock,
@@ -870,6 +1013,10 @@ class SchedulerRuntime:
                     polled_at = polled_at.replace(
                         tzinfo=timezone.utc,
                     )
+
+                self._last_good[
+                    source.identity
+                ] = polled_at
 
                 interval = (
                     source.poll_interval_seconds
@@ -1680,6 +1827,8 @@ class SchedulerRuntime:
 
         succeeded = False
 
+        new_failure = False
+
         try:
             self._logger.info(
                 (
@@ -1762,6 +1911,49 @@ class SchedulerRuntime:
                             lane_pause,
                             LANE_REFUSALS_TO_PAUSE,
                         )
+
+                failed_wall = self._wall_clock()
+
+                with self._due_lock:
+                    failing_since = self._failing_since.setdefault(
+                        source.identity,
+                        failed_wall,
+                    )
+
+                    last_good = self._last_good.get(
+                        source.identity
+                    )
+
+                failing_for = failed_wall - (
+                    last_good
+                    or failing_since
+                )
+
+                # A board gone for a day is asked every six hours, after a
+                # week once a day; a refusal keeps its own backoff above.
+                if (
+                    refused_with is None
+                    and _gone_answer(exc) is not None
+                    and failing_for >= GONE_SLOW_AFTER
+                ):
+                    delay = max(
+                        delay,
+                        (
+                            GONE_DAILY_SECONDS
+                            if failing_for >= GONE_DAILY_AFTER
+                            else GONE_SLOW_SECONDS
+                        ),
+                    )
+
+                # "Too many requests" is a pace answer the backoff above
+                # already handles, not a board breaking: Workable answers it
+                # to most reads and lets a board through now and then, which
+                # kept every pull "Partial" after the first release (Chat 9).
+                new_failure = (
+                    failing_for < NEW_FAILURE_WITHIN
+                    and not _held(exc)
+                    and refused_with != 429
+                )
 
                 turns.failed(
                     SourcePollFailure(
@@ -1854,6 +2046,15 @@ class SchedulerRuntime:
 
             with self._due_lock:
                 self._refusals.pop(
+                    source.identity,
+                    None,
+                )
+
+                self._last_good[
+                    source.identity
+                ] = self._wall_clock()
+
+                self._failing_since.pop(
                     source.identity,
                     None,
                 )
@@ -1952,6 +2153,7 @@ class SchedulerRuntime:
                 self._note_attempt(
                     source.identity,
                     succeeded=succeeded,
+                    new_failure=new_failure,
                 )
 
                 # What it found is grouped into a pull from the
@@ -2048,6 +2250,7 @@ class SchedulerRuntime:
         identity: tuple[object, str],
         *,
         succeeded: bool,
+        new_failure: bool = False,
     ) -> None:
         """Remember one finished attempt. Caller holds _due_lock."""
 
@@ -2065,6 +2268,11 @@ class SchedulerRuntime:
             self._last_failed[
                 identity
             ] = attempted_at
+
+            if new_failure:
+                self._last_failed_new[
+                    identity
+                ] = attempted_at
 
         horizon = attempted_at - ATTEMPT_MEMORY
 
@@ -2109,6 +2317,12 @@ class SchedulerRuntime:
                 if when >= moment
             )
 
+            failed_new = sum(
+                1
+                for when in self._last_failed_new.values()
+                if when >= moment
+            )
+
         succeeded, postings = self.checks_since(
             moment
         )
@@ -2118,6 +2332,7 @@ class SchedulerRuntime:
             poll_attempts=attempts,
             succeeded=succeeded,
             failed=failed,
+            failed_new=failed_new,
             postings=postings,
         )
 

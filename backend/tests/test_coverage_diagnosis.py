@@ -42,16 +42,17 @@ def no_pages(
 
 def test_an_ats_ace_cannot_read_is_named_rather_than_shrugged_at(
 ) -> None:
-    """"Rivian is on iCIMS" is a decision waiting to be made.
-    "Rivian is unreachable" is a shrug."""
+    """"Rivian is on Dayforce" is a decision waiting to be made.
+    "Rivian is unreachable" is a shrug. (iCIMS, the first example, has
+    a reader since Chat 8; Dayforce refuses ACE.)"""
 
     def fetch_text(
         url: str,
     ) -> str:
         return (
             "<title>Rivian</title>"
-            '<a href="https://us-careers-rivian'
-            '.icims.com/jobs">Search jobs</a>'
+            '<a href="https://jobs.dayforcehcm.com/en-US/'
+            'rivian/candidateportal">Search jobs</a>'
         )
 
     result = diagnose(
@@ -62,7 +63,7 @@ def test_an_ats_ace_cannot_read_is_named_rather_than_shrugged_at(
 
     assert result.outcome == OTHER_ATS
 
-    assert "iCIMS" in result.detail
+    assert "Dayforce" in result.detail
 
 
 def test_a_readable_board_with_nothing_on_it_is_not_a_failure(

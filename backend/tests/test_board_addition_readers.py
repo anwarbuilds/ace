@@ -33,6 +33,11 @@ BOARDS = {
     'rippling': 'https://ats.rippling.com/birchlabs/jobs/0f9d1c2e-1111-4222-8333-944455556666',
     'icims': 'https://careers-birchlabs.icims.com/jobs/1/software-engineer-new-grad/job',
     'paylocity': 'https://recruiting.paylocity.com/Recruiting/Jobs/All/0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8',
+    'clearcompany': 'https://apply.clearcompany.com/birchlabs?jobId=0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8',
+    'teamtailor': 'https://birchlabs.teamtailor.com/jobs/8000001-software-engineer-new-grad',
+    'pinpoint': 'https://birchlabs.pinpointhq.com/en/postings/0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8',
+    'jazzhr': 'https://birchlabs.applytojob.com/apply/aB3dE5fG7h/Software-Engineer-New-Grad',
+    'recruitee': 'https://birchlabs.recruitee.com/o/software-engineer-new-grad',
 }
 
 # A SuccessFactors careers site's job feed: its sitemap.xml (DIS-08), one posting per employer named.
@@ -65,6 +70,21 @@ def raw_job(reader):
 def fetchers(reader, employers=()):
     rows = [dict(raw_job(reader), hiringOrganization={'name': name}) for name in employers] or [raw_job(reader)]
     def fetch(url, **kwargs):
+        if reader == 'recruitee':
+            return {'offers': [{'id': n + 1, 'title': 'Software Engineer, New Grad', 'status': 'published',
+                                'careers_url': f'https://birchlabs.recruitee.com/o/software-engineer-new-grad-{n}',
+                                'location': 'Seattle, WA', 'company_name': name}
+                               for n, name in enumerate(employers or ('Birch Labs',))]}
+        if reader == 'pinpoint':
+            return {'data': [{'id': str(n + 1), 'title': 'Software Engineer, New Grad',
+                              'location': {'name': 'Seattle, WA'}, **({'hiringOrganization': {'name': name}} if employers else {})}
+                             for n, name in enumerate(employers or ('Birch Labs',))]}
+        if reader == 'clearcompany':
+            listed = [{'id': f'0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e{n}', 'positionTitle': 'Software Engineer, New Grad',
+                       'locations': [{'city': 'Seattle', 'subdivision': 'WA', 'country': 'US'}],
+                       **({'hiringOrganization': {'name': name}} if employers else {})}
+                      for n, name in enumerate(employers or ('Birch Labs',))]
+            return {'results': listed, 'totalCount': len(listed)}
         if reader == 'bamboohr':
             return {'result': {'name': 'Birch Labs'}} if url.endswith('/company-info') else {'result': rows}
         if reader == 'rippling':
@@ -84,6 +104,26 @@ def fetchers(reader, employers=()):
         return {'results': rows, 'jobPostings': rows}
 
     def page(url, **kwargs):
+        if reader == 'jazzhr' and url.endswith('/apply'):
+            # The board names one company: the board's, or the other employer a conflict names.
+            name = employers[-1] if employers else 'Birch Labs'
+            return (f'<title>{name} - Career Page</title><h3 class="list-group-item-heading"><a href='
+                    '"https://birchlabs.applytojob.com/apply/aB3dE5fG7h/Software-Engineer-New-Grad">Software Engineer, '
+                    'New Grad</a></h3><li><i class="fa fa-map-marker"></i>Seattle, WA</li>')
+        if reader == 'pinpoint' and url.rstrip('/').endswith('pinpointhq.com'):
+            return '<title>Jobs at Birch Labs | Birch Labs Careers</title>'
+        if reader == 'teamtailor' and url.endswith('/jobs.rss'):
+            # The feed names one company: the board's, or the other employer a conflict names.
+            name = employers[-1] if employers else 'Birch Labs'
+            items = ''.join(
+                f'<item><title>Software Engineer, New Grad</title><description>Build software.</description>'
+                f'<link>https://birchlabs.teamtailor.com/jobs/800000{n}-software-engineer-new-grad</link>'
+                f'<guid>g{n}</guid></item>' for n in range(1, 2))
+            return ('<?xml version="1.0"?><rss version="2.0" xmlns:tt="https://teamtailor.com/locations">'
+                    f'<channel><title>{name}</title>{items}</channel></rss>')
+        if reader == 'clearcompany' and 'apply.clearcompany.com/' in url:
+            return ('<title>Birch Labs &#x2013; Careers</title><script src="career-site.js" '
+                    'data-site-id="0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8" data-default-source="CJB-0"></script>')
         if reader == 'paylocity' and '/Recruiting/Jobs/All/' in url:
             import json as _json
             rows = [{'JobId': str(n + 1), 'JobTitle': 'Software Engineer, New Grad', 'IsInternal': False,
@@ -338,6 +378,14 @@ def test_unreviewed_structured_conflict_or_shared_board_never_gets_added(db, rea
         with patch.object(service, 'read_board_evidence', with_owner):
             result = add_source(db, text=url, fetch=fetch, post=post, fetch_text=page,
                 robots=lambda host: '', fetch_robots=lambda host: (404, ''), now=NOW)
+        if reader in ('teamtailor', 'jazzhr') or (reader == 'recruitee' and len(employers) == 1):
+            # A Teamtailor feed or a JazzHR board page names only its own company, and Recruitee offers that all
+            # name one company make it the board's: a pasted board is added under that name. Recruitee offers
+            # naming two companies are a conflict and refused like everywhere else.
+            assert result.status == 'added'
+            [row] = db.scalars(select(JobSourceRecord)).all()
+            assert row.company_name == employers[-1]
+            return
         assert result.status == 'saved_looking'
     assert not any(row.enabled for row in db.scalars(select(JobSourceRecord)))
 

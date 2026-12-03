@@ -1331,9 +1331,62 @@ def careers_page_token(
             if ref is not None:
                 return ref
 
-    return _workday_ref(
+    workday = _workday_ref(
         html
     )
+
+    if workday is not None:
+        return workday
+
+    return _named_board_ref(
+        html
+    )
+
+
+# Readers added since Chat 8 whose board keeps its own company record (a
+# company-info answer, a page title, a feed name, a posting's employer). A
+# careers page linking one of them is read like any other board (Chat 9,
+# 2026-12-02: name search had found none of them).
+_NAMED_BOARD_TYPES = frozenset(
+    {
+        "bamboohr",
+        "rippling",
+        "icims",
+        "paylocity",
+        "clearcompany",
+        "teamtailor",
+        "pinpoint",
+        "jazzhr",
+        "recruitee",
+    }
+)
+
+_LINK = re.compile(
+    r"""href=["']([^"'#]{8,400})["']""",
+    re.IGNORECASE,
+)
+
+
+def _named_board_ref(
+    html: str,
+) -> "BoardRef | None":
+    """The first link on a page to a board of a reader added since Chat 8."""
+
+    from backend.app.discovery.detector import detect_source_from_url
+
+    for link in _LINK.findall(html or ""):
+        if not link.lower().startswith(("http://", "https://")):
+            continue
+        found = detect_source_from_url(link)
+        source_type = str(getattr(getattr(found, "source_type", None), "value", "")) if found else ""
+        if source_type in _NAMED_BOARD_TYPES:
+            return BoardRef(
+                source_type=source_type,
+                token=found.source_account,
+                source_host=found.source_host or "",
+            )
+
+    return None
 
 
 def _post_json(
@@ -1399,6 +1452,31 @@ def board_jobs(
         site = site_for(host)
         markup = (fetch_text or _fetch_text)(site.sitemap) or ""
         return [{"id": item.external_id, "title": item.title, "url": item.url} for item in parse_sitemap(markup, site)]
+
+    if ref.source_type == "recruitee":
+        from backend.app.adapters.recruitee import board_rows as recruitee_rows
+
+        return recruitee_rows(fetch, ref.token)
+
+    if ref.source_type == "jazzhr":
+        from backend.app.adapters.jazzhr import board_rows as jazzhr_rows
+
+        return jazzhr_rows(fetch_text or _fetch_text, ref.token)
+
+    if ref.source_type == "pinpoint":
+        from backend.app.adapters.pinpoint import board_rows as pinpoint_rows
+
+        return pinpoint_rows(fetch, ref.token)
+
+    if ref.source_type == "teamtailor":
+        from backend.app.adapters.teamtailor import board_rows as teamtailor_rows
+
+        return teamtailor_rows(fetch_text or _fetch_text, ref.token)
+
+    if ref.source_type == "clearcompany":
+        from backend.app.adapters.clearcompany import board_rows
+
+        return board_rows(fetch_text or _fetch_text, fetch, ref.token)
 
     if ref.source_type == "paylocity":
         from backend.app.adapters.paylocity import board_url, listed
@@ -2358,6 +2436,17 @@ def ref_belongs_to(
             f"{ref.source_type} board {ref.token!r} is linked from "
             "the company's own careers page"
         )
+
+    if ref.source_type in _NAMED_BOARD_TYPES:
+        # Its own record or its postings named this company (checked just
+        # above); a board that names nobody is not taken on a link alone.
+        named = identity_evidence.owner or ", ".join(identity_evidence.employers)
+        if named:
+            return (
+                f"{ref.source_type} board {ref.token!r} names {named!r} "
+                "and is linked from the company's own careers page"
+            )
+        return None
 
     return board_belongs_to(
         company=company,

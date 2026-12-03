@@ -684,6 +684,165 @@ def _detect_paylocity(
     )
 
 
+def _detect_clearcompany(
+    *,
+    host: str,
+    segments: tuple[
+        str,
+        ...,
+    ],
+) -> DetectedSourceIdentity | None:
+    """Detect ClearCompany boards: apply.clearcompany.com/<board>, <board>.clearcompany.com/careers/...
+    (a posting's apply page) and the older <board>.hrmdirect.com, which forwards to the same board."""
+
+    from backend.app.adapters.clearcompany import RESERVED
+
+    board = None
+
+    if host == "apply.clearcompany.com":
+        board = segments[0].lower() if segments else None
+    elif host.endswith(".hrmdirect.com"):
+        board = host.removesuffix(".hrmdirect.com")
+    elif host.endswith(".clearcompany.com") and segments and segments[0].lower() == "careers":
+        board = host.removesuffix(".clearcompany.com")
+
+    if (
+        not board
+        or "." in board
+        or board in RESERVED
+        or board in ("www", "apply", "app", "api", "careers-api", "careers-content", "cc-client-cdn")
+        or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?", board)
+    ):
+        return None
+
+    return DetectedSourceIdentity(
+        source_type=SourceType.CLEARCOMPANY,
+        source_account=board,
+        source_host="apply.clearcompany.com",
+    )
+
+
+def _detect_teamtailor(
+    *,
+    host: str,
+    segments: tuple[
+        str,
+        ...,
+    ],
+) -> DetectedSourceIdentity | None:
+    """Detect Teamtailor career sites on <company>.teamtailor.com. A company's own domain cannot be told
+    from its address alone, so only Teamtailor's hosts are detected."""
+
+    from backend.app.adapters.teamtailor import RESERVED
+
+    if not host.endswith(".teamtailor.com"):
+        return None
+
+    company = host.removesuffix(".teamtailor.com")
+
+    if "." in company or company in RESERVED or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", company):
+        return None
+
+    if segments and segments[0].lower() not in ("jobs", "departments", "locations", "people", "connect"):
+        return None
+
+    return DetectedSourceIdentity(
+        source_type=SourceType.TEAMTAILOR,
+        source_account=host,
+        source_host=host,
+    )
+
+
+def _detect_pinpoint(
+    *,
+    host: str,
+    segments: tuple[
+        str,
+        ...,
+    ],
+) -> DetectedSourceIdentity | None:
+    """Detect Pinpoint career sites on <company>.pinpointhq.com (a company's own domain cannot be told apart)."""
+
+    from backend.app.adapters.pinpoint import RESERVED
+
+    if not host.endswith(".pinpointhq.com"):
+        return None
+
+    company = host.removesuffix(".pinpointhq.com")
+
+    if "." in company or company in RESERVED or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", company):
+        return None
+
+    if segments and segments[0].lower() in ("mydata", "admin", "companies", "users"):
+        return None
+
+    return DetectedSourceIdentity(
+        source_type=SourceType.PINPOINT,
+        source_account=host,
+        source_host=host,
+    )
+
+
+def _detect_jazzhr(
+    *,
+    host: str,
+    segments: tuple[
+        str,
+        ...,
+    ],
+) -> DetectedSourceIdentity | None:
+    """Detect JazzHR boards: <company>.applytojob.com/apply[/<id>/<title>]."""
+
+    from backend.app.adapters.jazzhr import RESERVED
+
+    if not host.endswith(".applytojob.com"):
+        return None
+
+    company = host.removesuffix(".applytojob.com")
+
+    if "." in company or company in RESERVED or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", company):
+        return None
+
+    if segments and segments[0].lower() != "apply":
+        return None
+
+    return DetectedSourceIdentity(
+        source_type=SourceType.JAZZHR,
+        source_account=company,
+        source_host=host,
+    )
+
+
+def _detect_recruitee(
+    *,
+    host: str,
+    segments: tuple[
+        str,
+        ...,
+    ],
+) -> DetectedSourceIdentity | None:
+    """Detect Recruitee career sites on <company>.recruitee.com (a company's own domain cannot be told apart)."""
+
+    from backend.app.adapters.recruitee import RESERVED
+
+    if not host.endswith(".recruitee.com"):
+        return None
+
+    company = host.removesuffix(".recruitee.com")
+
+    if "." in company or company in RESERVED or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", company):
+        return None
+
+    if segments and segments[0].lower() not in ("o", "api", "l"):
+        return None
+
+    return DetectedSourceIdentity(
+        source_type=SourceType.RECRUITEE,
+        source_account=host,
+        source_host=host,
+    )
+
+
 def _detect_rippling(
     *,
     host: str,
@@ -806,6 +965,11 @@ def detect_source_from_url(
         _detect_rippling,
         _detect_icims,
         _detect_paylocity,
+        _detect_clearcompany,
+        _detect_teamtailor,
+        _detect_pinpoint,
+        _detect_jazzhr,
+        _detect_recruitee,
         # Last: it reads only the path, so every named host is tried first.
         _detect_successfactors,
     )

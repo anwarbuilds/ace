@@ -46,6 +46,9 @@ ACCOUNTS = {
     "jibe": ("careers.fictional.example/careers-home", None),
     "jobposting_sitemap": ("careers.fictional.example", None),
     "oracle_recruiting": ("fictional.fa.us2.oraclecloud.example/CX_1", None),
+    "teamtailor": ("fictional.teamtailor.com", None),
+    "pinpoint": ("fictional.pinpointhq.com", None),
+    "recruitee": ("fictional.recruitee.com", None),
     "workday": ("fictional/External", "fictional.wd5.myworkdayjobs.example"),
 }
 

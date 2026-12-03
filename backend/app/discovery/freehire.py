@@ -52,7 +52,8 @@ USER_AGENT = "ACE/0.1 (personal career-intelligence project)"
 
 # FreeHire's own source names, for the platforms it reads plainly and ACE
 # has a reader for, with the board token's place in FreeHire's identifier.
-PLATFORMS = ("greenhouse", "lever", "ashby", "gem", "workday", "oracle", "successfactors", "bamboohr", "rippling", "icims", "paylocity")
+PLATFORMS = ("greenhouse", "lever", "ashby", "gem", "workday", "oracle", "successfactors", "bamboohr", "rippling", "icims",
+             "paylocity", "hrmdirect", "pinpoint", "jazzhr", "recruitee")
 
 # Platforms FreeHire reads through a proxy, a browser disguise or an anti-bot
 # browser (its proxy.go, fingerprinthttp.go and scraplingtier.go, read
@@ -66,6 +67,9 @@ BYPASSED = frozenset({
 })
 
 assert not BYPASSED & set(PLATFORMS)
+
+# FreeHire's name for a platform where ACE's source type differs.
+ACE_SOURCE_TYPES = {"oracle": "oracle_recruiting", "hrmdirect": "clearcompany"}
 
 # Roles the registration check could pass; it judges each board itself.
 CATEGORIES = ",".join((
@@ -146,6 +150,26 @@ def board_of(item: dict) -> tuple[str, str, str | None] | None:
         token = external.split(":", 1)[0].strip()
         if token and "/" not in token and "." not in token:
             candidates.insert(0, template.format(token=token) + "/jobs/1")
+    if platform == "recruitee" and ":" in external:
+        # "<company>:<offer id>", the company's career site on recruitee.com.
+        board = external.split(":", 1)[0].strip().lower()
+        if board and "/" not in board and "." not in board:
+            candidates.insert(0, f"https://{board}.recruitee.com/")
+    if platform == "jazzhr" and ":" in external:
+        # "<company>:<posting id>", the company's board on applytojob.com.
+        board = external.split(":", 1)[0].strip().lower()
+        if board and "/" not in board and "." not in board:
+            candidates.insert(0, f"https://{board}.applytojob.com/apply")
+    if platform == "pinpoint" and ":" in external:
+        # "<company>:<posting id>", the company's career site on pinpointhq.com.
+        board = external.split(":", 1)[0].strip().lower()
+        if board and "/" not in board and "." not in board:
+            candidates.insert(0, f"https://{board}.pinpointhq.com/")
+    if platform == "hrmdirect" and ":" in external:
+        # ClearCompany: "<board>:<posting id>", the board's name on apply.clearcompany.com.
+        board = external.split(":", 1)[0].strip().lower()
+        if board and "/" not in board and "." not in board:
+            candidates.insert(0, f"https://apply.clearcompany.com/{board}")
     if platform == "paylocity" and ":" in external:
         # "<board id>:<posting id>".
         board = external.split(":", 1)[0].strip().lower()
@@ -167,7 +191,7 @@ def board_of(item: dict) -> tuple[str, str, str | None] | None:
         if detected is None:
             continue
         source_type = str(getattr(detected.source_type, "value", detected.source_type))
-        expected = "oracle_recruiting" if platform == "oracle" else platform
+        expected = ACE_SOURCE_TYPES.get(platform, platform)
         if source_type != expected:
             continue
         return source_type, detected.source_account, getattr(detected, "source_host", None)

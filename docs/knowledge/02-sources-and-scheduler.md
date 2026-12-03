@@ -4,6 +4,38 @@
 >
 > Read this when: you touch an adapter, the scheduler, conditional HTTP, retries, identity and diffing, or see a source misbehave.
 
+## Chat 9: gone boards, a lasting Workday stop and readers part 2 (2026-12-01 to 2026-12-03 Pacific)
+
+- **Gone boards are asked less often** (`scheduling/runtime.py`, `GONE_*`). A board that answered 404, 410 or an empty
+  list (persistence's refusal of an empty snapshot) on every read for a day is asked every six hours, after a week once
+  a day, and goes back to its plan on its first good read. "Every read" is measured from its last good read
+  (`source_states.last_success_at`, read at start, so a restart keeps it) or, for a board never read, from its first
+  failure in the process. A refusal keeps its own backoff; any other error keeps the plan. Nothing is closed on such an
+  answer. Before: about two dozen gone boards were asked every five or fifteen minutes, over a thousand times each in
+  four days.
+- **Partial means something new broke.** `CheckActivity.failed_new` counts only boards that had a good read within a
+  day and were not held by their platform's pause (`PlatformHeld`); `poll_sessions.failed_checks` stores it. Before,
+  about 160 boards failed all the time (gone boards, Workable's refusal, Workday's day stop) and every pull for three
+  days said "Partial".
+- **Workday's day stop survives a restart** (`scheduling/holds.py`, `scheduling/lasting_holds.py`). The stop after a
+  bot check lived only in memory, so a release restart lifted it within minutes of a challenge. Its end is written into
+  the newest daily record (`recall_runs.summary.platform_holds.workday`) the moment it starts, again by each
+  maintenance run while it lasts, and read back at start (`workday_hold_resumed`). A write that fails is logged and
+  the stop still stands in memory. Workday challenged ACE at 2026-12-01 23:00:46Z and again at its first request after
+  that day (2026-12-02 23:02:10Z).
+- **New readers**, each one request a board unless stated, each answering plainly from ACE's server under its honest
+  name: ClearCompany (`adapters/clearcompany.py`: the board page names its career site, whose public list carries every
+  posting with its description; older hrmdirect addresses forward there), Teamtailor (`adapters/teamtailor.py`: a
+  site's `/jobs.rss`; a feed of 100 or more openings closes nothing, since no large site could prove there is no cap),
+  Pinpoint (`adapters/pinpoint.py`: `/postings.json`, a 218-posting site answered whole; 1,000 or more closes nothing),
+  JazzHR (`adapters/jazzhr.py`: the board page's list, then each promising posting's JobPosting, kept in the shared
+  reading store) and Recruitee (`adapters/recruitee.py`: the documented `/api/offers/`, with each offer's company as
+  its stated employer). `ListedBoardSourceFetcher` now passes a reader's `complete` flag through.
+- **Not read:** Breezy and Jobvite (their terms forbid scraping), Dayforce (403 on its job search and its own legal
+  page), Taleo (answers plainly, but Oracle's website terms forbid robots and scrapers on Oracle sites and "computer
+  systems"; owner kept the existing Oracle Recruiting boards on the Workday reasoning and skipped Taleo as small and
+  heavy), HiBob (a private app API) and Dover (robots disallow its API), the last two by owner choice for now.
+
 ## Chat 8 readers and feeds (2026-11-20 to 2026-11-28 Pacific)
 
 - **Workable's job file** (`adapters/workable_feed.py`, source `workable_feed/jobs`, hourly): one compressed XML file of

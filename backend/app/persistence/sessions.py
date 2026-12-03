@@ -348,9 +348,13 @@ def record_attempts(
             "poll_attempts",
             activity.poll_attempts,
         ),
+        # Boards that were reading fine and failed: a board gone for days, a
+        # platform refusing ACE for days or one paused by its own hold is
+        # known and listed on Coverage, so it does not make every pull
+        # "Partial" (owner, 2026-12-02).
         (
             "failed_checks",
-            activity.failed,
+            activity.failed_new,
         ),
     ):
         setattr(

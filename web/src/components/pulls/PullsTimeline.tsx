@@ -45,7 +45,7 @@ function description(b: PullBucket): string {
   } else {
     parts.push("Sources answered. No new posting appeared in this window.");
   }
-  if (b.failed_checks) parts.push(`${plural(b.failed_checks, "source", "sources")} failed or refused in this window.`);
+  if (b.failed_checks) parts.push(`${plural(b.failed_checks, "source", "sources")} that had been reading fine failed or refused in this window.`);
   if (b.telemetry === "partial") parts.push("Attempts and failures were not recorded for this window.");
   return parts.join(" ");
 }

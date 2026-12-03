@@ -28,10 +28,13 @@ from backend.app.coverage.leads import (
     REFUSED,
     STATES,
     WAITING,
+    NAMES_PER_RUN,
+    NAMES_PER_RUN_BEHIND,
     check_due_leads,
     finding_from,
     gather_evidence,
     leads_report,
+    names_budget,
     sync_leads,
 )
 from backend.app.db.base import Base
@@ -600,6 +603,50 @@ def test_name_searches_have_their_own_small_budget(sessions) -> None:
         candidate: object = None
 
     assert check(sessions, diagnose=lambda company: Diagnosis(), names_per_run=1).names == 1
+
+
+def test_thirty_names_a_run_while_ace_keeps_up_and_five_while_it_is_behind(sessions) -> None:
+    """About 8,000 name-only leads waited at five a run (owner, 2026-12-02)."""
+
+    assert (NAMES_PER_RUN, NAMES_PER_RUN_BEHIND) == (30, 5)
+    assert names_budget(True) == 30
+    assert names_budget(False) == 5
+    # A capacity read that failed is treated as behind.
+    assert names_budget(None) == 5
+
+    for number in range(40):
+        seed(sessions, f"Visa Filer {number}")
+
+    @dataclass
+    class Diagnosis:
+        outcome: str = "no_board_found"
+        detail: str = "Nothing."
+        candidate: object = None
+
+    searched: list[str] = []
+
+    def diagnose(company):
+        searched.append(company)
+        return Diagnosis()
+
+    assert check(sessions, diagnose=diagnose).names == 30
+    assert len(searched) == 30
+
+
+def test_the_run_still_stops_at_its_time_budget(sessions) -> None:
+    for number in range(10):
+        seed(sessions, f"Slow Name {number}")
+
+    @dataclass
+    class Diagnosis:
+        outcome: str = "no_board_found"
+        detail: str = "Nothing."
+        candidate: object = None
+
+    summary = check(sessions, diagnose=lambda company: Diagnosis(), seconds=0.0)
+
+    assert summary.stopped_early
+    assert summary.names == 0
 
 
 def test_a_long_line_of_old_name_searches_does_not_starve_boards(sessions) -> None:

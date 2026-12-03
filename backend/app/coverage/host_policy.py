@@ -202,6 +202,48 @@ def read_targets(
             return ()
         return (HostTarget(host, "ats", ("/sitemap.xml", "/jobs/1/example/job")),)
 
+    if source_type == "recruitee":
+        try:
+            from backend.app.adapters.recruitee import site_host as recruitee_host
+
+            host = recruitee_host(account)
+        except ValueError:
+            return ()
+        return (HostTarget(host, "ats", ("/api/offers/", "/o/example")),)
+
+    if source_type == "jazzhr":
+        try:
+            from backend.app.adapters.jazzhr import board_account
+
+            board = board_account(account)
+        except ValueError:
+            return ()
+        return (HostTarget(f"{board}.applytojob.com", "ats", ("/apply", "/apply/example/posting")),)
+
+    if source_type == "pinpoint":
+        try:
+            from backend.app.adapters.pinpoint import site_host as pinpoint_host
+
+            host = pinpoint_host(account)
+        except ValueError:
+            return ()
+        return (HostTarget(host, "ats", ("/postings.json", "/")),)
+
+    if source_type == "teamtailor":
+        try:
+            from backend.app.adapters.teamtailor import site_host
+
+            host = site_host(account)
+        except ValueError:
+            return ()
+        return (HostTarget(host, "ats", ("/jobs.rss", "/jobs")),)
+
+    if source_type == "clearcompany":
+        # The board page, then its career site's public list (a stand-in site id).
+        board = account.strip().lower()
+        return (HostTarget("apply.clearcompany.com", "ats", (f"/{board}",)),
+                HostTarget("careers-api.clearcompany.com", "ats", ("/v1/00000000-0000-0000-0000-000000000000",)))
+
     if source_type == "paylocity":
         board = account.strip().lower()
         return (HostTarget("recruiting.paylocity.com", "ats",
