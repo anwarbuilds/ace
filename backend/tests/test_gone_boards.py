@@ -226,3 +226,21 @@ def test_only_a_board_that_was_reading_fine_makes_a_pull_partial() -> None:
 
     assert activity.failed == 3
     assert activity.failed_new == 1
+
+
+def test_too_many_requests_is_a_pace_answer_not_a_breakage():
+    """Workable answers 429 to most reads and lets a board through now and then."""
+
+    sources = [board("paced"), board("forbidden")]
+
+    def poller(source):
+        raise status(429 if source.source_account == "paced" else 403)
+
+    paced = runtime(sources, poller, last_good={
+        ("greenhouse", "paced"): NOW - timedelta(hours=2),
+        ("greenhouse", "forbidden"): NOW - timedelta(hours=2),
+    })
+    paced.run_due_sources()
+    activity = paced.activity_since(NOW - timedelta(minutes=1))
+
+    assert activity.failed == 2 and activity.failed_new == 1

@@ -141,8 +141,9 @@ EMPTY_SNAPSHOT_WORDS = "empty source snapshot"
 # A failure marks a pull "Partial" only when its board was reading fine: a
 # good read within this window, or a board this process has not yet seen
 # failing that long. Boards already known to fail (gone boards, a platform
-# that refuses ACE for days) and a platform's own pause (PlatformHeld) are
-# listed on Coverage and no longer mark every pull (owner, 2026-12-02).
+# that refuses ACE for days), a platform's own pause (PlatformHeld) and a
+# "too many requests" answer are listed on Coverage and no longer mark every
+# pull (owner, 2026-12-02).
 NEW_FAILURE_WITHIN = timedelta(
     days=1,
 )
@@ -1944,9 +1945,14 @@ class SchedulerRuntime:
                         ),
                     )
 
+                # "Too many requests" is a pace answer the backoff above
+                # already handles, not a board breaking: Workable answers it
+                # to most reads and lets a board through now and then, which
+                # kept every pull "Partial" after the first release (Chat 9).
                 new_failure = (
                     failing_for < NEW_FAILURE_WITHIN
                     and not _held(exc)
+                    and refused_with != 429
                 )
 
                 turns.failed(
