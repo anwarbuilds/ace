@@ -10,6 +10,25 @@ Concurrent extension usage caused one safe scheduler rollback. A timestamp-only 
 >
 > Read this when: a company or role was missed, you add a company or reader, or you judge whether a site may be read at all.
 
+## Chat 9 discovery: name search pace, newer readers in name search, second doors (2026-12-01 to 2026-12-03 Pacific)
+
+- **Name search pace** (`coverage/leads.py`, `names_budget`). 30 company names a run while the "Can ace keep up?" box
+  says ACE keeps up, 5 while it is behind (a capacity read that fails counts as behind); the run still stops at its
+  ten-minute budget. Measured before the change: one name search took 4 to 10 seconds and about fifty requests over
+  about fifteen sites; about 8,000 name-only leads waited (7,700 visa filings), 33 days at five a run.
+  `lead_ledger_updated` now logs `names_budget`, `keeping_up`, `check_seconds` and `stopped_early`.
+- **Name search finds the newer readers.** `careers_page_token` knew only the first seven platforms, so a careers page
+  linking a BambooHR, Rippling, iCIMS, Paylocity, ClearCompany, Teamtailor, Pinpoint, JazzHR or Recruitee board gave
+  "no board found" (Chat 8's readers too). `_named_board_ref` reads such a link with the detector, and `ref_belongs_to`
+  takes the board only when its own record or its postings name the company.
+- **FreeHire's weekly list** also names ClearCompany (its `hrmdirect`), Pinpoint, JazzHR and Recruitee boards.
+  Teamtailor stays unasked: FreeHire reaches it only through a disguise.
+- **Second doors on during a Workday stop** (owner, 2026-12-02: on until Workday is back). 38 employers' own Phenom and
+  Radancy sites (job_sources 5331 to 5368, `discovery_source` `second_door`), each read in US or global English and
+  kept once (the Chat 7 script had four duplicates and seven French or Italian versions). They repeat roles ACE holds
+  from Workday, so they are switched off, their unmarked postings withdrawn, when Workday reads again
+  (`artifacts/requirements-chat-9/second-doors/switch_off_second_doors.py`).
+
 ## Chat 8 discovery: leads from many lists, the daily fix and Needs you (2026-11-20 to 2026-11-28 Pacific)
 
 Owner rule (2026-11-23): no manual work. ACE adds companies and boards by itself after its checks; nothing waits for a
