@@ -407,7 +407,12 @@ def stop_at_bot_check(
         )
 
         if hold is not None:
-            hold.hold(
+            # Written down where a restart finds it (owner, 2026-12-02).
+            getattr(
+                hold,
+                "hold_lasting",
+                hold.hold,
+            )(
                 BOT_CHECK_HOLD_SECONDS
             )
 
