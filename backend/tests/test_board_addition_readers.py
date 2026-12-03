@@ -35,6 +35,7 @@ BOARDS = {
     'paylocity': 'https://recruiting.paylocity.com/Recruiting/Jobs/All/0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8',
     'clearcompany': 'https://apply.clearcompany.com/birchlabs?jobId=0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8',
     'teamtailor': 'https://birchlabs.teamtailor.com/jobs/8000001-software-engineer-new-grad',
+    'pinpoint': 'https://birchlabs.pinpointhq.com/en/postings/0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8',
 }
 
 # A SuccessFactors careers site's job feed: its sitemap.xml (DIS-08), one posting per employer named.
@@ -67,6 +68,10 @@ def raw_job(reader):
 def fetchers(reader, employers=()):
     rows = [dict(raw_job(reader), hiringOrganization={'name': name}) for name in employers] or [raw_job(reader)]
     def fetch(url, **kwargs):
+        if reader == 'pinpoint':
+            return {'data': [{'id': str(n + 1), 'title': 'Software Engineer, New Grad',
+                              'location': {'name': 'Seattle, WA'}, **({'hiringOrganization': {'name': name}} if employers else {})}
+                             for n, name in enumerate(employers or ('Birch Labs',))]}
         if reader == 'clearcompany':
             listed = [{'id': f'0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e{n}', 'positionTitle': 'Software Engineer, New Grad',
                        'locations': [{'city': 'Seattle', 'subdivision': 'WA', 'country': 'US'}],
@@ -92,6 +97,8 @@ def fetchers(reader, employers=()):
         return {'results': rows, 'jobPostings': rows}
 
     def page(url, **kwargs):
+        if reader == 'pinpoint' and url.rstrip('/').endswith('pinpointhq.com'):
+            return '<title>Jobs at Birch Labs | Birch Labs Careers</title>'
         if reader == 'teamtailor' and url.endswith('/jobs.rss'):
             # The feed names one company: the board's, or the other employer a conflict names.
             name = employers[-1] if employers else 'Birch Labs'

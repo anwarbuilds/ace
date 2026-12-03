@@ -44,6 +44,7 @@ _SITE_LABELS = {
     "paylocity": "Paylocity",
     "clearcompany": "ClearCompany",
     "teamtailor": "Teamtailor",
+    "pinpoint": "Pinpoint",
     "rippling": "Rippling",
     "workday": "Workday",
     "oracle_recruiting": "Oracle",

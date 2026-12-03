@@ -202,6 +202,15 @@ def read_targets(
             return ()
         return (HostTarget(host, "ats", ("/sitemap.xml", "/jobs/1/example/job")),)
 
+    if source_type == "pinpoint":
+        try:
+            from backend.app.adapters.pinpoint import site_host as pinpoint_host
+
+            host = pinpoint_host(account)
+        except ValueError:
+            return ()
+        return (HostTarget(host, "ats", ("/postings.json", "/")),)
+
     if source_type == "teamtailor":
         try:
             from backend.app.adapters.teamtailor import site_host

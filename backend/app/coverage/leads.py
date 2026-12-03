@@ -228,6 +228,7 @@ _BOARD_LABELS = {
     "paylocity": "Paylocity",
     "clearcompany": "ClearCompany",
     "teamtailor": "Teamtailor",
+    "pinpoint": "Pinpoint",
 }
 
 

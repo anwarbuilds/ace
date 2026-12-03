@@ -293,6 +293,16 @@ def read_board_evidence(source_type: str, account: str, *, source_host=None, fet
                 named.append(html.unescape(found.group(1)).strip())
         return BoardEvidence(employers=tuple(dict.fromkeys((*named, *posting_employers(jobs)))),
                              basis="The employer its postings' own JobPosting names.", unavailable=not named)
+    if source_type == "pinpoint":
+        # The career site's own page names its company: "Careers at <Company>".
+        from backend.app.adapters.pinpoint import site_name as pinpoint_name, site_url
+
+        try:
+            owner = pinpoint_name((fetch_text or _fetch_text)(site_url(account)) or "")
+        except ValueError:
+            owner = None
+        return BoardEvidence(owner=owner, employers=posting_employers(jobs),
+                             basis="The career site's own page name.", unavailable=owner is None)
     if source_type == "teamtailor":
         # The career site's feed names its company.
         from backend.app.adapters.teamtailor import feed_url, site_name

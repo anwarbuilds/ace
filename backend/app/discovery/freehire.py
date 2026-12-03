@@ -53,7 +53,7 @@ USER_AGENT = "ACE/0.1 (personal career-intelligence project)"
 # FreeHire's own source names, for the platforms it reads plainly and ACE
 # has a reader for, with the board token's place in FreeHire's identifier.
 PLATFORMS = ("greenhouse", "lever", "ashby", "gem", "workday", "oracle", "successfactors", "bamboohr", "rippling", "icims",
-             "paylocity", "hrmdirect")
+             "paylocity", "hrmdirect", "pinpoint")
 
 # Platforms FreeHire reads through a proxy, a browser disguise or an anti-bot
 # browser (its proxy.go, fingerprinthttp.go and scraplingtier.go, read
@@ -150,6 +150,11 @@ def board_of(item: dict) -> tuple[str, str, str | None] | None:
         token = external.split(":", 1)[0].strip()
         if token and "/" not in token and "." not in token:
             candidates.insert(0, template.format(token=token) + "/jobs/1")
+    if platform == "pinpoint" and ":" in external:
+        # "<company>:<posting id>", the company's career site on pinpointhq.com.
+        board = external.split(":", 1)[0].strip().lower()
+        if board and "/" not in board and "." not in board:
+            candidates.insert(0, f"https://{board}.pinpointhq.com/")
     if platform == "hrmdirect" and ":" in external:
         # ClearCompany: "<board>:<posting id>", the board's name on apply.clearcompany.com.
         board = external.split(":", 1)[0].strip().lower()

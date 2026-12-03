@@ -753,6 +753,36 @@ def _detect_teamtailor(
     )
 
 
+def _detect_pinpoint(
+    *,
+    host: str,
+    segments: tuple[
+        str,
+        ...,
+    ],
+) -> DetectedSourceIdentity | None:
+    """Detect Pinpoint career sites on <company>.pinpointhq.com (a company's own domain cannot be told apart)."""
+
+    from backend.app.adapters.pinpoint import RESERVED
+
+    if not host.endswith(".pinpointhq.com"):
+        return None
+
+    company = host.removesuffix(".pinpointhq.com")
+
+    if "." in company or company in RESERVED or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", company):
+        return None
+
+    if segments and segments[0].lower() in ("mydata", "admin", "companies", "users"):
+        return None
+
+    return DetectedSourceIdentity(
+        source_type=SourceType.PINPOINT,
+        source_account=host,
+        source_host=host,
+    )
+
+
 def _detect_rippling(
     *,
     host: str,
@@ -877,6 +907,7 @@ def detect_source_from_url(
         _detect_paylocity,
         _detect_clearcompany,
         _detect_teamtailor,
+        _detect_pinpoint,
         # Last: it reads only the path, so every named host is tried first.
         _detect_successfactors,
     )
