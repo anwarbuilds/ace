@@ -783,6 +783,36 @@ def _detect_pinpoint(
     )
 
 
+def _detect_jazzhr(
+    *,
+    host: str,
+    segments: tuple[
+        str,
+        ...,
+    ],
+) -> DetectedSourceIdentity | None:
+    """Detect JazzHR boards: <company>.applytojob.com/apply[/<id>/<title>]."""
+
+    from backend.app.adapters.jazzhr import RESERVED
+
+    if not host.endswith(".applytojob.com"):
+        return None
+
+    company = host.removesuffix(".applytojob.com")
+
+    if "." in company or company in RESERVED or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", company):
+        return None
+
+    if segments and segments[0].lower() != "apply":
+        return None
+
+    return DetectedSourceIdentity(
+        source_type=SourceType.JAZZHR,
+        source_account=company,
+        source_host=host,
+    )
+
+
 def _detect_rippling(
     *,
     host: str,
@@ -908,6 +938,7 @@ def detect_source_from_url(
         _detect_clearcompany,
         _detect_teamtailor,
         _detect_pinpoint,
+        _detect_jazzhr,
         # Last: it reads only the path, so every named host is tried first.
         _detect_successfactors,
     )

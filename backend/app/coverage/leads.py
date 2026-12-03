@@ -229,6 +229,7 @@ _BOARD_LABELS = {
     "clearcompany": "ClearCompany",
     "teamtailor": "Teamtailor",
     "pinpoint": "Pinpoint",
+    "jazzhr": "JazzHR",
 }
 
 
