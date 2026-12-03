@@ -37,6 +37,7 @@ BOARDS = {
     'teamtailor': 'https://birchlabs.teamtailor.com/jobs/8000001-software-engineer-new-grad',
     'pinpoint': 'https://birchlabs.pinpointhq.com/en/postings/0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8',
     'jazzhr': 'https://birchlabs.applytojob.com/apply/aB3dE5fG7h/Software-Engineer-New-Grad',
+    'recruitee': 'https://birchlabs.recruitee.com/o/software-engineer-new-grad',
 }
 
 # A SuccessFactors careers site's job feed: its sitemap.xml (DIS-08), one posting per employer named.
@@ -69,6 +70,11 @@ def raw_job(reader):
 def fetchers(reader, employers=()):
     rows = [dict(raw_job(reader), hiringOrganization={'name': name}) for name in employers] or [raw_job(reader)]
     def fetch(url, **kwargs):
+        if reader == 'recruitee':
+            return {'offers': [{'id': n + 1, 'title': 'Software Engineer, New Grad', 'status': 'published',
+                                'careers_url': f'https://birchlabs.recruitee.com/o/software-engineer-new-grad-{n}',
+                                'location': 'Seattle, WA', 'company_name': name}
+                               for n, name in enumerate(employers or ('Birch Labs',))]}
         if reader == 'pinpoint':
             return {'data': [{'id': str(n + 1), 'title': 'Software Engineer, New Grad',
                               'location': {'name': 'Seattle, WA'}, **({'hiringOrganization': {'name': name}} if employers else {})}
@@ -372,9 +378,10 @@ def test_unreviewed_structured_conflict_or_shared_board_never_gets_added(db, rea
         with patch.object(service, 'read_board_evidence', with_owner):
             result = add_source(db, text=url, fetch=fetch, post=post, fetch_text=page,
                 robots=lambda host: '', fetch_robots=lambda host: (404, ''), now=NOW)
-        if reader in ('teamtailor', 'jazzhr'):
-            # A Teamtailor feed or a JazzHR board page names no employer per opening, only its own company,
-            # so a pasted board cannot carry a structured conflict: it is added under the name it gives.
+        if reader in ('teamtailor', 'jazzhr') or (reader == 'recruitee' and len(employers) == 1):
+            # A Teamtailor feed or a JazzHR board page names only its own company, and Recruitee offers that all
+            # name one company make it the board's: a pasted board is added under that name. Recruitee offers
+            # naming two companies are a conflict and refused like everywhere else.
             assert result.status == 'added'
             [row] = db.scalars(select(JobSourceRecord)).all()
             assert row.company_name == employers[-1]

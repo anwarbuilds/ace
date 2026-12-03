@@ -93,7 +93,7 @@ MONTHS = {name: number for number, name in enumerate(
 
 # Hosts of hiring sites ACE has no reader for yet, for a missed role's reason.
 # BambooHR, Rippling, iCIMS and Paylocity have readers since 2026-11-28, ClearCompany, Teamtailor,
-# Pinpoint and JazzHR since 2026-12-02 (DIS-09); a link
+# Pinpoint, JazzHR and Recruitee since 2026-12-02 (DIS-09); a link
 # the detector names is "on a board ace can read" before this list is asked.
 UNREAD_SITES = {
     "jobvite.com": "Jobvite",
@@ -106,7 +106,6 @@ UNREAD_SITES = {
     "ukg.net": "UKG",
     "paycomonline.net": "Paycom",
     "breezy.hr": "Breezy",
-    "recruitee.com": "Recruitee",
     "dover.com": "Dover",
     "hibob.com": "HiBob",
     "linkedin.com": "LinkedIn",

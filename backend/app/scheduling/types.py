@@ -66,6 +66,8 @@ class SourceType(StrEnum):
     PINPOINT = "pinpoint"
     # JazzHR boards (DIS-09, Chat 9): the board page's list, then each posting.
     JAZZHR = "jazzhr"
+    # Recruitee career sites (DIS-09, Chat 9): its documented public offers API.
+    RECRUITEE = "recruitee"
     EIGHTFOLD = "eightfold"
     # Eightfold's newer product line, found on Amdocs. Kept as a
     # distinct source type rather than a branch inside EIGHTFOLD

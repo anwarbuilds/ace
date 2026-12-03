@@ -1357,6 +1357,7 @@ _NAMED_BOARD_TYPES = frozenset(
         "teamtailor",
         "pinpoint",
         "jazzhr",
+        "recruitee",
     }
 )
 
@@ -1451,6 +1452,11 @@ def board_jobs(
         site = site_for(host)
         markup = (fetch_text or _fetch_text)(site.sitemap) or ""
         return [{"id": item.external_id, "title": item.title, "url": item.url} for item in parse_sitemap(markup, site)]
+
+    if ref.source_type == "recruitee":
+        from backend.app.adapters.recruitee import board_rows as recruitee_rows
+
+        return recruitee_rows(fetch, ref.token)
 
     if ref.source_type == "jazzhr":
         from backend.app.adapters.jazzhr import board_rows as jazzhr_rows

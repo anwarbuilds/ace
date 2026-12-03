@@ -46,6 +46,7 @@ _SITE_LABELS = {
     "teamtailor": "Teamtailor",
     "pinpoint": "Pinpoint",
     "jazzhr": "JazzHR",
+    "recruitee": "Recruitee",
     "rippling": "Rippling",
     "workday": "Workday",
     "oracle_recruiting": "Oracle",

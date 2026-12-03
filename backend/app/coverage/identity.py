@@ -293,6 +293,16 @@ def read_board_evidence(source_type: str, account: str, *, source_host=None, fet
                 named.append(html.unescape(found.group(1)).strip())
         return BoardEvidence(employers=tuple(dict.fromkeys((*named, *posting_employers(jobs)))),
                              basis="The employer its postings' own JobPosting names.", unavailable=not named)
+    if source_type == "recruitee":
+        # Every offer names its company; the most common name is the site's.
+        from backend.app.adapters.recruitee import company_of, list_url as recruitee_list
+
+        try:
+            owner = company_of((fetch or _fetch_json)(recruitee_list(account)))
+        except ValueError:
+            owner = None
+        return BoardEvidence(owner=owner, employers=posting_employers(jobs),
+                             basis="The company its offers name.", unavailable=owner is None)
     if source_type == "jazzhr":
         # The board page names its company: "<Company> - Career Page".
         from backend.app.adapters.jazzhr import board_name, board_url as jazzhr_board

@@ -488,6 +488,7 @@ def test_default_dispatcher_supports_all_implemented_sources() -> None:
                 SourceType.TEAMTAILOR,
                 SourceType.PINPOINT,
                 SourceType.JAZZHR,
+                SourceType.RECRUITEE,
                 SourceType.EIGHTFOLD,
                 SourceType.EIGHTFOLD_PCSX,
                 SourceType.RIPPLEMATCH,

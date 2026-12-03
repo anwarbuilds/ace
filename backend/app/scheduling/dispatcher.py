@@ -94,6 +94,9 @@ from backend.app.adapters.pinpoint import (
 from backend.app.adapters.jazzhr import (
     fetch_jazzhr_jobs,
 )
+from backend.app.adapters.recruitee import (
+    fetch_recruitee_jobs,
+)
 from backend.app.adapters.google import (
     fetch_google_jobs,
 )
@@ -1598,7 +1601,8 @@ class SuccessFactorsSourceFetcher:
 
 
 class ListedBoardSourceFetcher:
-    """Dispatch adapter for boards read as one list (BambooHR, Rippling, Paylocity, ClearCompany, Teamtailor, Pinpoint, JazzHR; DIS-09).
+    """Dispatch adapter for boards read as one list (BambooHR, Rippling, Paylocity, ClearCompany, Teamtailor, Pinpoint, JazzHR, Recruitee;
+    DIS-09).
 
     Descriptions are fetched only for titles the gate could pass, and kept
     between polls in the shared reading store.
@@ -3054,6 +3058,12 @@ def build_default_source_dispatcher() -> (
                 ListedBoardSourceFetcher(
                     SourceType.JAZZHR,
                     fetcher=fetch_jazzhr_jobs,
+                )
+            ),
+            SourceType.RECRUITEE: (
+                ListedBoardSourceFetcher(
+                    SourceType.RECRUITEE,
+                    fetcher=fetch_recruitee_jobs,
                 )
             ),
             SourceType.SUCCESSFACTORS: (

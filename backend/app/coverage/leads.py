@@ -230,6 +230,7 @@ _BOARD_LABELS = {
     "teamtailor": "Teamtailor",
     "pinpoint": "Pinpoint",
     "jazzhr": "JazzHR",
+    "recruitee": "Recruitee",
 }
 
 

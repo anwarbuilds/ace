@@ -813,6 +813,36 @@ def _detect_jazzhr(
     )
 
 
+def _detect_recruitee(
+    *,
+    host: str,
+    segments: tuple[
+        str,
+        ...,
+    ],
+) -> DetectedSourceIdentity | None:
+    """Detect Recruitee career sites on <company>.recruitee.com (a company's own domain cannot be told apart)."""
+
+    from backend.app.adapters.recruitee import RESERVED
+
+    if not host.endswith(".recruitee.com"):
+        return None
+
+    company = host.removesuffix(".recruitee.com")
+
+    if "." in company or company in RESERVED or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", company):
+        return None
+
+    if segments and segments[0].lower() not in ("o", "api", "l"):
+        return None
+
+    return DetectedSourceIdentity(
+        source_type=SourceType.RECRUITEE,
+        source_account=host,
+        source_host=host,
+    )
+
+
 def _detect_rippling(
     *,
     host: str,
@@ -939,6 +969,7 @@ def detect_source_from_url(
         _detect_teamtailor,
         _detect_pinpoint,
         _detect_jazzhr,
+        _detect_recruitee,
         # Last: it reads only the path, so every named host is tried first.
         _detect_successfactors,
     )

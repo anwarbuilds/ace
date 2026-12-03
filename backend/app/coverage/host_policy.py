@@ -202,6 +202,15 @@ def read_targets(
             return ()
         return (HostTarget(host, "ats", ("/sitemap.xml", "/jobs/1/example/job")),)
 
+    if source_type == "recruitee":
+        try:
+            from backend.app.adapters.recruitee import site_host as recruitee_host
+
+            host = recruitee_host(account)
+        except ValueError:
+            return ()
+        return (HostTarget(host, "ats", ("/api/offers/", "/o/example")),)
+
     if source_type == "jazzhr":
         try:
             from backend.app.adapters.jazzhr import board_account
