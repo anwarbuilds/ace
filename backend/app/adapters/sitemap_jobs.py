@@ -26,6 +26,16 @@ That is what this reads.
   ``/us/en/sitemap_index.xml``, whose sitemaps list postings at
   ``/us/en/job/<id>/<title>``, each page with a JobPosting.
 
+- Any other employer's own careers site (2026-12-04, Workday employers'
+  own sites while Workday bot-checks ACE; DIS-19): when the site's
+  ``/sitemap.xml`` lists no Radancy postings, the sitemaps its robots.txt
+  names on the site itself are read, and a posting is any address there
+  with a ``job`` or ``jobs`` segment and an identifier (``/<title>/job/<id>``,
+  ``/en/jobs/<id>/<title>/``, ``/job/<id>/<title>/``, ``/job/<title>/<place>/<id>/``
+  and the like). A posting listed in several languages is read in English.
+  Robots rules are kept for every sitemap and posting; a page without a
+  JobPosting gives nothing.
+
 A sitemap index is read whole: every sitemap it names, or the read fails,
 because a posting missing from an unread part must never be closed.
 
@@ -147,6 +157,14 @@ class Site:
     # JobPosting (iCIMS: "?in_iframe=1"; its plain page wraps that view).
     page_query: str = ""
 
+    # Matches a posting's address when ``posting`` cannot (an own site's
+    # many layouts): the same groups, plus "rank" (lower is preferred
+    # when one posting is listed in several languages).
+    matcher: Callable[[str], dict | None] | None = None
+
+    # The Radancy default may fall back to an own site's layout.
+    own_site_fallback: bool = False
+
 
 # A stored reading taken from the page's own block says so, so a reading
 # taken before a site's block was known is read again.
@@ -231,7 +249,8 @@ def site_for(
         )
 
     # Radancy: "/job/<city>/<title>/<org id>/<job id>", on some sites
-    # after a language, "/en/job/..." (Moody's, L3Harris).
+    # after a language, "/en/job/..." (Moody's, L3Harris). A site with no
+    # Radancy posting is read as an own careers site (own_site_for).
     return Site(
         sitemap=f"https://{host}/sitemap.xml",
         posting=re.compile(
@@ -241,6 +260,99 @@ def site_for(
             r"(?P<slug>[^/]+)/\d+/(?P<id>\d+)/?$"
         ),
         titled=True,
+        own_site_fallback=True,
+    )
+
+
+# An own careers site (DIS-19): a segment that says "here is a posting".
+_JOB_WORDS = frozenset(
+    {"job", "jobs", "job-detail", "jobdetail", "jobdetails", "position", "positions", "opening", "openings",
+     "vacancy", "vacancies"}
+)
+
+_LOCALE = re.compile(r"^(?:[a-z]{2}(?:[-_][a-z]{2})?|global)$", re.IGNORECASE)
+
+_ENGLISH = frozenset({"en", "en-us", "en_us", "us", "en-gb", "global"})
+
+_ID_TOKEN = re.compile(r"^(?=.*\d)(?:[A-Za-z]{1,6}[-_])?[A-Za-z0-9]{3,}$")
+
+_TRAILING_NUMBER = re.compile(r"^(?P<slug>[a-z][a-z0-9-]*[a-z])-(?P<id>\d{3,})$", re.IGNORECASE)
+
+_LEADING_NUMBER = re.compile(r"^(?P<id>\d{3,})-(?P<slug>[a-z][a-z0-9-]*)$", re.IGNORECASE)
+
+# Own careers sites whose JobPosting holds only a teaser: the class of the
+# page's block with the whole description.
+_OWN_SITE_BODY = {
+    "careers.homedepot.com": "post-content",
+}
+
+
+def own_site_matcher(
+    host: str,
+) -> Callable[[str], dict | None]:
+    """A posting address on one own careers site, read from its shape."""
+
+    from urllib.parse import urlsplit
+
+    def match(url: str) -> dict | None:
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or parts.query or parts.netloc.lower() != host:
+            return None
+        segments = [segment for segment in parts.path.split("/") if segment]
+        if not any(segment.lower() in _JOB_WORDS for segment in segments):
+            return None
+        rank = 0
+        while segments and _LOCALE.match(segments[0]) and segments[0].lower() not in _JOB_WORDS:
+            if segments[0].lower() not in _ENGLISH:
+                rank = 1
+            segments = segments[1:]
+        rest = [segment for segment in segments if segment.lower() not in _JOB_WORDS]
+        if not rest or len(rest) > 3:
+            return None
+        external_id = slug = id_segment = ""
+        # An identifier is one token ("R-97901", "j00180591", "6950673"),
+        # never a title that holds a number ("...-starting-at-15-00-an-hour").
+        for segment in reversed(rest):
+            if _ID_TOKEN.match(segment):
+                external_id = id_segment = segment
+                break
+        else:
+            for segment in reversed(rest):
+                for pattern in (_TRAILING_NUMBER, _LEADING_NUMBER):
+                    found = pattern.match(segment)
+                    if found:
+                        external_id, slug = found.group("id"), found.group("slug")
+                        id_segment = segment
+                        break
+                if external_id:
+                    break
+        if not external_id:
+            return None
+        if not slug:
+            words = [
+                segment
+                for segment in rest
+                if segment != id_segment and "-" in segment and any(ch.isalpha() for ch in segment)
+            ]
+            slug = max(words, key=len) if words else ""
+        city = next((segment for segment in rest if segment not in (id_segment, slug) and "-" in segment), "")
+        return {"id": external_id, "slug": slug, "city": city, "rank": rank}
+
+    return match
+
+
+def own_site_for(
+    host: str,
+    sitemap: str,
+) -> Site:
+    """An own careers site's layout, reading one of its sitemaps."""
+
+    return Site(
+        sitemap=sitemap,
+        posting=re.compile(r"(?!)"),
+        titled=True,
+        body_class=_OWN_SITE_BODY.get(host),
+        matcher=own_site_matcher(host),
     )
 
 
@@ -255,6 +367,9 @@ class Listed:
     title: str
 
     city: str
+
+    # Lower is preferred when one posting is listed in several languages.
+    rank: int = 0
 
 
 def _words(
@@ -277,35 +392,41 @@ def parse_sitemap(
     """Every posting a sitemap lists."""
 
     listed: list[Listed] = []
-    seen: set[str] = set()
+    seen: dict[str, tuple[int, int]] = {}
 
     for entry in _URL_ENTRY.findall(markup) or [markup]:
         for url in _LOC.findall(entry):
             url = unescape_fully(url).strip()
 
-            found = site.posting.match(url)
+            if site.matcher is not None:
+                groups = site.matcher(url)
+            else:
+                found = site.posting.match(url)
+                groups = found.groupdict() if found is not None else None
 
-            if found is None:
+            if groups is None:
                 continue
 
-            groups = found.groupdict()
             external_id = groups["id"]
+            rank = int(groups.get("rank") or 0)
+            one = Listed(
+                url=url,
+                external_id=external_id,
+                title=_words(groups.get("slug") or ""),
+                city=_words(groups.get("city") or ""),
+                rank=rank,
+            )
 
             if external_id in seen:
+                # The same posting in another language: English wins.
+                earlier_rank, position = seen[external_id]
+                if rank < earlier_rank:
+                    listed[position] = one
+                    seen[external_id] = (rank, position)
                 continue
 
-            seen.add(
-                external_id
-            )
-
-            listed.append(
-                Listed(
-                    url=url,
-                    external_id=external_id,
-                    title=_words(groups.get("slug") or ""),
-                    city=_words(groups.get("city") or ""),
-                )
-            )
+            seen[external_id] = (rank, len(listed))
+            listed.append(one)
 
     return listed
 
@@ -648,7 +769,7 @@ def _listed_in(
 
     listed: list[Listed] = []
 
-    seen: set[str] = set()
+    seen: dict[str, int] = {}
 
     for url in parts:
         response = request_with_retry(
@@ -663,16 +784,103 @@ def _listed_in(
             response.text,
             site,
         ):
-            if entry.external_id not in seen:
-                seen.add(
-                    entry.external_id
-                )
+            position = seen.get(entry.external_id)
+
+            if position is None:
+                seen[entry.external_id] = len(listed)
 
                 listed.append(
                     entry
                 )
 
+            elif entry.rank < listed[position].rank:
+                # The same posting in English, in a later part.
+                listed[position] = entry
+
     return listed
+
+
+# At most this many sitemaps named by an own site's robots.txt are read.
+MAX_NAMED_SITEMAPS = 3
+
+
+def _robots_rules(
+    http: httpx.Client,
+    host: str,
+):
+    """The site's robots rules and the sitemaps it names on the site itself."""
+
+    from urllib.robotparser import RobotFileParser
+
+    rules = RobotFileParser()
+    named: list[str] = []
+    response = request_with_retry(
+        lambda: http.get(
+            f"https://{host}/robots.txt"
+        )
+    )
+    if response.status_code in (401, 403, 429):
+        response.raise_for_status()
+    if response.status_code == 200:
+        lines = response.text.splitlines()
+        rules.parse(lines)
+        for line in lines:
+            if line.lower().startswith("sitemap:"):
+                url = line.split(":", 1)[1].strip()
+                if url.split("/", 3)[2:3] == [host] and url not in named:
+                    named.append(url)
+    else:
+        rules.parse([])
+    # Sitemaps that name jobs first.
+    named.sort(key=lambda url: "job" not in url.lower())
+    return rules, named
+
+
+def _read_listing(
+    http: httpx.Client,
+    site: Site,
+    host: str,
+) -> tuple[list[Listed], Site]:
+    """The postings the site lists, and the layout they were read with."""
+
+    response = request_with_retry(
+        lambda: http.get(
+            site.sitemap
+        )
+    )
+
+    if not site.own_site_fallback:
+        response.raise_for_status()
+        return _listed_in(http, response.text, site, host), site
+
+    if response.status_code == 200:
+        listed = _listed_in(http, response.text, site, host)
+        if listed:
+            return listed, site
+
+    # An own careers site: the sitemaps its robots.txt names, within its rules.
+    rules, named = _robots_rules(http, host)
+    listed: list[Listed] = []
+    held: set[str] = set()
+    own: Site | None = None
+    for url in (named or [site.sitemap])[:MAX_NAMED_SITEMAPS]:
+        if not rules.can_fetch(USER_AGENT, url):
+            continue
+        if url == site.sitemap:
+            markup = response
+        else:
+            markup = request_with_retry(lambda url=url: http.get(url))
+        if markup.status_code != 200:
+            continue
+        own = own_site_for(host, url)
+        for entry in _listed_in(http, markup.text, own, host):
+            if entry.external_id not in held and rules.can_fetch(USER_AGENT, entry.url):
+                held.add(entry.external_id)
+                listed.append(entry)
+    if own is None:
+        response.raise_for_status()
+        return [], site
+    return listed, own
 
 
 def fetch_sitemap_jobs(
@@ -714,17 +922,8 @@ def fetch_sitemap_jobs(
     )
 
     try:
-        response = request_with_retry(
-            lambda: http.get(
-                site.sitemap
-            )
-        )
-
-        response.raise_for_status()
-
-        listed = _listed_in(
+        listed, site = _read_listing(
             http,
-            response.text,
             site,
             host,
         )
@@ -751,6 +950,7 @@ def fetch_sitemap_jobs(
             entry
             for entry in listed
             if not site.titled
+            or not entry.title
             or should_fetch_detail is None
             or should_fetch_detail(entry.title)
         ]
