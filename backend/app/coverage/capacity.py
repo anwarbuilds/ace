@@ -4,8 +4,13 @@ Three numbers, read from what the scheduler already records; nothing here
 makes a request or writes anything:
 
 - reads in the last full hour, from the quarter-hour windows the scheduler
-  logs (``poll_sessions``), against the reads the boards ask for (one per
-  planned interval);
+  logs (``poll_sessions``), against the reads the boards ask for: the pace
+  the scheduler really asks of each board, written by its maintenance
+  (``scheduling/pace_record.py``: a gone board every six hours or once a
+  day, a refused board at its backoff), or one per planned interval when
+  that figure is missing or stale (owner, 2026-12-04);
+- a platform stopped after a bot check (Workday) is left out of both sides:
+  its boards ask nothing and its held turns are no reads;
 - boards read on time: a last good read within one and a half planned
   intervals;
 - how fast new jobs reach the owner: the typical time from the employer's
@@ -35,12 +40,25 @@ from backend.app.db.models import (
     SourceState,
 )
 from backend.app.persistence.sessions import bucket_start
+from backend.app.scheduling.lasting_holds import lasting_hold
+from backend.app.scheduling.pace_record import fresh_pace
 
 # A board's last good read within this many planned intervals is on time.
 ON_TIME_INTERVALS = 1.5
 
 # Reads at least this share of what the boards ask for: ace keeps up.
 KEEPING_UP_SHARE = 0.9
+
+# Platforms that a bot check can stop for days (scheduling/holds.py).
+STOPPABLE_PLATFORMS = ("workday",)
+
+# Without the scheduler's own pace, a board with no good read for a day is
+# counted as the scheduler asks it (runtime GONE_*): every six hours, after a
+# week once a day.
+GONE_AFTER = timedelta(days=1)
+GONE_SECONDS = 6 * 60 * 60
+GONE_DAILY_AFTER = timedelta(days=7)
+GONE_DAILY_SECONDS = 24 * 60 * 60
 
 # Fewer new jobs than this in a day say too little about speed.
 MIN_JOBS_FOR_SPEED = 20
@@ -94,8 +112,20 @@ def _reads(session: Session, *, now: datetime) -> tuple[int, datetime, datetime]
     return int(total or 0), start, end
 
 
-def _boards(session: Session, *, now: datetime) -> tuple[float, int, int]:
-    """Reads the boards ask for an hour, boards counted, boards on time."""
+def _stopped(session: Session, *, now: datetime) -> list[str]:
+    return [platform for platform in STOPPABLE_PLATFORMS if lasting_hold(session, platform, now=now) is not None]
+
+
+def _boards(
+    session: Session,
+    *,
+    now: datetime,
+    stopped: list[str] | tuple[str, ...] = (),
+) -> tuple[float, int, int]:
+    """Reads the boards ask for an hour (by plan, gone boards slowed), boards counted, boards on time.
+
+    A stopped platform's boards are left out.
+    """
 
     states = {
         (row.source, row.source_account): row
@@ -113,15 +143,15 @@ def _boards(session: Session, *, now: datetime) -> tuple[float, int, int]:
             JobSourceRecord.poll_interval_seconds,
         ).where(
             JobSourceRecord.enabled.is_(True),
-            JobSourceRecord.source_type.not_in(sorted(MULTI_EMPLOYER_SOURCES)),
+            JobSourceRecord.source_type.not_in(sorted(MULTI_EMPLOYER_SOURCES) + list(stopped)),
         )
     ):
         interval = max(int(interval or 0), 1)
         boards += 1
-        asked += 3600 / interval
 
         state = states.get((source_type, account))
         if state is None:
+            asked += 3600 / interval
             continue
 
         last = max(
@@ -129,6 +159,13 @@ def _boards(session: Session, *, now: datetime) -> tuple[float, int, int]:
             for value in (_aware(state.last_success_at), _aware(state.last_unchanged_at))
             if value is not None
         )
+
+        wait = interval
+        if now - last > GONE_DAILY_AFTER:
+            wait = max(interval, GONE_DAILY_SECONDS)
+        elif now - last > GONE_AFTER:
+            wait = max(interval, GONE_SECONDS)
+        asked += 3600 / wait
 
         if now - last <= timedelta(seconds=interval * ON_TIME_INTERVALS):
             on_time += 1
@@ -192,7 +229,18 @@ def capacity_report(session: Session, *, now: datetime) -> dict:
     now = _aware(now)
 
     reads, start, end = _reads(session, now=now)
-    asked, boards, on_time = _boards(session, now=now)
+    stopped = _stopped(session, now=now)
+    asked, boards, on_time = _boards(session, now=now, stopped=stopped)
+    pace = fresh_pace(session, now=now)
+    pace_source = "plan"
+    if pace is not None and isinstance(pace.get("asked_by_type"), dict):
+        left_out = set(MULTI_EMPLOYER_SOURCES) | set(stopped)
+        asked = sum(
+            float(value)
+            for kind, value in pace["asked_by_type"].items()
+            if kind not in left_out and isinstance(value, (int, float))
+        )
+        pace_source = "scheduler"
     speed = _speed(session, now=now)
 
     keeping_up = asked > 0 and reads >= asked * KEEPING_UP_SHARE
@@ -204,6 +252,8 @@ def capacity_report(session: Session, *, now: datetime) -> dict:
         "reads_asked_per_hour": round(asked),
         "boards": boards,
         "boards_on_time": on_time,
+        "platforms_stopped": stopped,
+        "asked_from": pace_source,
         "new_jobs": speed,
         "keeping_up": keeping_up,
         "status_label": "ace is keeping up." if keeping_up else "ace is behind: some boards are read later than planned.",

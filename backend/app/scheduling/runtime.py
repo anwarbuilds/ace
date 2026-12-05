@@ -950,6 +950,36 @@ class SchedulerRuntime:
             datetime,
         ] = {}
 
+        # Each board's last failure in this process, a platform's own pause
+        # left out: a board that failed within the day before is already
+        # known to fail, so a failure marks a pull "Partial" only after a
+        # clean day (owner, 2026-12-04).
+        self._last_failure_at: dict[
+            tuple[
+                object,
+                str,
+            ],
+            datetime,
+        ] = {}
+
+        # The wait each board was given after its last attempt, and the
+        # boards whose last turn was held by their platform's stop: the pace
+        # ACE really asks of each board (pace_summary).
+        self._last_delay: dict[
+            tuple[
+                object,
+                str,
+            ],
+            float,
+        ] = {}
+
+        self._held_last: set[
+            tuple[
+                object,
+                str,
+            ]
+        ] = set()
+
         self._resume_schedule(
             last_polled,
             wall_clock,
@@ -1829,6 +1859,8 @@ class SchedulerRuntime:
 
         new_failure = False
 
+        held = False
+
         try:
             self._logger.info(
                 (
@@ -1914,6 +1946,8 @@ class SchedulerRuntime:
 
                 failed_wall = self._wall_clock()
 
+                held = _held(exc)
+
                 with self._due_lock:
                     failing_since = self._failing_since.setdefault(
                         source.identity,
@@ -1923,6 +1957,15 @@ class SchedulerRuntime:
                     last_good = self._last_good.get(
                         source.identity
                     )
+
+                    failed_before = self._last_failure_at.get(
+                        source.identity
+                    )
+
+                    if not held:
+                        self._last_failure_at[
+                            source.identity
+                        ] = failed_wall
 
                 failing_for = failed_wall - (
                     last_good
@@ -1949,10 +1992,20 @@ class SchedulerRuntime:
                 # already handles, not a board breaking: Workable answers it
                 # to most reads and lets a board through now and then, which
                 # kept every pull "Partial" after the first release (Chat 9).
+                # A board that already failed within the day before keeps
+                # failing now and then (an empty answer between good reads):
+                # it is listed on Coverage, and marks a pull only at its first
+                # failure after a clean day (owner, 2026-12-04; before, a
+                # dozen such boards made every pull "Partial").
                 new_failure = (
                     failing_for < NEW_FAILURE_WITHIN
-                    and not _held(exc)
+                    and not held
                     and refused_with != 429
+                    and (
+                        failed_before is None
+                        or failed_wall - failed_before
+                        >= NEW_FAILURE_WITHIN
+                    )
                 )
 
                 turns.failed(
@@ -2150,10 +2203,27 @@ class SchedulerRuntime:
                     source.identity
                 )
 
+                self._last_delay[
+                    source.identity
+                ] = float(
+                    delay
+                )
+
+                if held:
+                    self._held_last.add(
+                        source.identity
+                    )
+
+                else:
+                    self._held_last.discard(
+                        source.identity
+                    )
+
                 self._note_attempt(
                     source.identity,
                     succeeded=succeeded,
                     new_failure=new_failure,
+                    held=held,
                 )
 
                 # What it found is grouped into a pull from the
@@ -2251,8 +2321,17 @@ class SchedulerRuntime:
         *,
         succeeded: bool,
         new_failure: bool = False,
+        held: bool = False,
     ) -> None:
-        """Remember one finished attempt. Caller holds _due_lock."""
+        """Remember one finished attempt. Caller holds _due_lock.
+
+        A turn its platform's stop held back made no request: it is no
+        read, so it is not counted (before 2026-12-04 Workday's stopped
+        boards counted about 2,950 "reads" an hour while none was made).
+        """
+
+        if held:
+            return
 
         attempted_at = self._wall_clock()
 
@@ -2281,6 +2360,63 @@ class SchedulerRuntime:
             and self._attempt_times[0] < horizon
         ):
             self._attempt_times.popleft()
+
+    def pace_summary(
+        self,
+    ) -> dict[str, object]:
+        """The reads an hour ACE really asks of its boards, by source type.
+
+        Each board counts at the wait it was given after its last attempt:
+        its plan, a gone board's six hours or day, a refused board's backoff.
+        A board whose last turn its platform's stop held back asks nothing
+        and is counted apart (``held``). A board not yet tried counts at its
+        plan. The capacity box compares reads with this (owner, 2026-12-04).
+        """
+
+        by_type: dict[str, float] = {}
+        held: dict[str, int] = {}
+        slowed: dict[str, int] = {}
+        boards: dict[str, int] = {}
+
+        with self._due_lock:
+            for source in self._sources:
+                kind = source.source_type.value
+
+                if source.identity in self._held_last:
+                    held[kind] = held.get(kind, 0) + 1
+                    continue
+
+                plan = max(
+                    float(
+                        source.poll_interval_seconds
+                        or 0
+                    ),
+                    1.0,
+                )
+
+                wait = max(
+                    self._last_delay.get(
+                        source.identity,
+                        plan,
+                    ),
+                    1.0,
+                )
+
+                boards[kind] = boards.get(kind, 0) + 1
+                by_type[kind] = by_type.get(kind, 0.0) + 3600.0 / wait
+
+                if wait > plan:
+                    slowed[kind] = slowed.get(kind, 0) + 1
+
+        return {
+            "asked_by_type": {
+                kind: round(value, 1)
+                for kind, value in sorted(by_type.items())
+            },
+            "boards_by_type": dict(sorted(boards.items())),
+            "held_by_type": dict(sorted(held.items())),
+            "slowed_by_type": dict(sorted(slowed.items())),
+        }
 
     def activity_since(
         self,

@@ -31,18 +31,38 @@ def _until(mark: object) -> datetime | None:
         return None
 
 
-def remember_hold(session: Session, platform: str, *, until: datetime, now: datetime) -> bool:
-    """Write a hold's end into the newest daily record, never shortening one already there."""
+def remember_hold(
+    session: Session,
+    platform: str,
+    *,
+    until: datetime,
+    now: datetime,
+    checks_in_row: int | None = None,
+) -> bool:
+    """Write a hold's end into the newest daily record, never shortening one already there.
+
+    ``checks_in_row`` (bot checks with no plain answer between them, which
+    double the next stop) is written as given; 0 records a plain answer.
+    """
 
     run = session.scalars(sa.select(RecallRunRecord).order_by(RecallRunRecord.day.desc()).limit(1)).first()
     if run is None:
         return False
     summary = dict(run.summary or {})
     holds = dict(summary.get(KEY) or {})
-    held = _until(holds.get(platform))
-    if held is not None and held >= until:
+    mark = dict(holds.get(platform) or {})
+    held = _until(mark)
+    changed = False
+    if held is None or held < until:
+        mark["until"] = until.isoformat()
+        mark["set_at"] = now.isoformat()
+        changed = True
+    if checks_in_row is not None and mark.get("checks_in_row") != int(checks_in_row):
+        mark["checks_in_row"] = int(checks_in_row)
+        changed = True
+    if not changed:
         return True
-    holds[platform] = {"until": until.isoformat(), "set_at": now.isoformat()}
+    holds[platform] = mark
     summary[KEY] = holds
     run.summary = summary
     return True
@@ -60,4 +80,24 @@ def lasting_hold(session: Session, platform: str, *, now: datetime) -> datetime 
     return latest if latest is not None and latest > now else None
 
 
-__all__ = ["KEY", "lasting_hold", "remember_hold"]
+def checks_in_row(session: Session, platform: str, *, now: datetime) -> int:
+    """Bot checks in a row from the newest daily record that holds the platform's mark.
+
+    A mark written before the count was kept (2026-12-04) stands for one bot
+    check; no mark in the last few records is none.
+    """
+
+    since = (now - LOOK_BACK).date()
+    for summary in session.scalars(
+        sa.select(RecallRunRecord.summary).where(RecallRunRecord.day >= since).order_by(RecallRunRecord.day.desc())
+    ):
+        mark = ((summary or {}).get(KEY) or {}).get(platform)
+        if isinstance(mark, dict):
+            try:
+                return max(0, int(mark.get("checks_in_row", 1)))
+            except (TypeError, ValueError):
+                return 1
+    return 0
+
+
+__all__ = ["KEY", "checks_in_row", "lasting_hold", "remember_hold"]
