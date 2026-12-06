@@ -10,6 +10,27 @@ Concurrent extension usage caused one safe scheduler rollback. A timestamp-only 
 >
 > Read this when: a company or role was missed, you add a company or reader, or you judge whether a site may be read at all.
 
+## Chat 10 discovery: own careers sites, readers in leads, more second doors (2026-12-04 to 2026-12-06 Pacific)
+
+- **The lead check finds own careers sites** (DIS-19, owner 2026-12-06: add by itself; `coverage/probing.py`
+  `find_own_site_board`, `coverage/diagnosis.py`). When a company's site links no hiring platform ACE knows, ACE tries
+  careers, jobs, join, work and apply subdomains of the same domain, then the host itself (at most three): robots must
+  allow the sitemap, the own-site layout must list job pages, and up to two postings' JobPosting `hiringOrganization`
+  must name the same employer. The candidate is a `jobposting_sitemap` board read hourly, added through the usual board
+  checks (gate, agency, identity). Otherwise the lead says why ("does not allow ACE to read its sitemap", "lists no job
+  pages in a sitemap", "carry no job data naming an employer", "name X, not Company").
+- **The seven new readers in leads and FreeHire.** Name search and the board checks know ApplicantPro and
+  iSolvedHire, CareerPlug, Trakstar, ApplicantStack, Freshteam, TriNet Hire and Polymer (`_NAMED_BOARD_TYPES`,
+  `board_jobs`); FreeHire's weekly list names them too (its `isolvedhire` is ApplicantPro's platform). Unread platforms
+  (HiringThing, Cornerstone, JobScore, Keka) are named as such in the daily score.
+- **More second doors during the Workday stop** (owner, 2026-12-05: check and add). A probe of 111 Workday employers
+  with passing roles that Chat 7 never probed added 14 Phenom and Radancy sites (job_sources 5819 to 5832, Dec 5
+  02:10Z); after the release, 11 own careers sites read by the own-site layout (job_sources 5859 to 5869: Home Depot,
+  Expedia, Equifax, Nationwide, Crowe, GE Vernova, Nike, CACI, First American, Plante Moran, NBA), each after a dry run
+  (complete read, a title that could pass, host not refused). All are `second_door`, hourly, and switch off with the
+  rest when Workday reads again; the Chat 10 watcher (`chat10-second-doors-20261205T0300Z`, 45-day deadline) lists 63.
+  CDK and Xcel had no title that could pass; Insperity, Procore, Ancestry and Cambium list no postings in a sitemap.
+
 ## Chat 9 discovery: name search pace, newer readers in name search, second doors (2026-12-01 to 2026-12-03 Pacific)
 
 - **Name search pace** (`coverage/leads.py`, `names_budget`). 30 company names a run while the "Can ace keep up?" box
