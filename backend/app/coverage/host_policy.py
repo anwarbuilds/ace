@@ -202,6 +202,13 @@ def read_targets(
             return ()
         return (HostTarget(host, "ats", ("/sitemap.xml", "/jobs/1/example/job")),)
 
+    if source_type in _CHAT10_TARGETS:
+        # Chat 10 readers (DIS-09 part 3): the board's host and the paths ACE reads.
+        try:
+            return (_CHAT10_TARGETS[source_type](account),)
+        except ValueError:
+            return ()
+
     if source_type == "recruitee":
         try:
             from backend.app.adapters.recruitee import site_host as recruitee_host
@@ -765,3 +772,59 @@ class PoliteReader:
 
     def refuses(self, url: str) -> bool:
         return self._refuses(url) if self.allows(url) else False
+
+
+def _applicantpro_target(account: str) -> "HostTarget":
+    from backend.app.adapters.applicantpro import site_host
+
+    return HostTarget(site_host(account), "ats", ("/jobs/", "/core/jobs/1", "/jobs/1"))
+
+
+def _careerplug_target(account: str) -> "HostTarget":
+    from backend.app.adapters.careerplug import board_account
+
+    return HostTarget(f"{board_account(account)}.careerplug.com", "ats", ("/jobs", "/jobs/1"))
+
+
+def _trakstar_target(account: str) -> "HostTarget":
+    from backend.app.adapters.trakstar import board_account
+
+    board = board_account(account)
+    return HostTarget(f"{board}.hire.trakstar.com", "ats", (f"/jobfeeds/{board}", "/jobs/example/"))
+
+
+def _applicantstack_target(account: str) -> "HostTarget":
+    from backend.app.adapters.applicantstack import board_account
+
+    return HostTarget(f"{board_account(account)}.applicantstack.com", "ats", ("/x/openings", "/x/detail/example"))
+
+
+def _freshteam_target(account: str) -> "HostTarget":
+    from backend.app.adapters.freshteam import board_account
+
+    return HostTarget(f"{board_account(account)}.freshteam.com", "ats", ("/jobs", "/jobs/example/posting"))
+
+
+def _trinethire_target(account: str) -> "HostTarget":
+    from backend.app.adapters.trinethire import HOST, board_account
+
+    board = board_account(account)
+    return HostTarget(HOST, "ats", (f"/companies/{board}/jobs", f"/companies/{board}/jobs/1-example"))
+
+
+def _polymer_target(account: str) -> "HostTarget":
+    from backend.app.adapters.polymer import HOST, board_account
+
+    board = board_account(account)
+    return HostTarget(HOST, "ats", (f"/{board}", f"/{board}/1"))
+
+
+_CHAT10_TARGETS = {
+    "applicantpro": _applicantpro_target,
+    "careerplug": _careerplug_target,
+    "trakstar": _trakstar_target,
+    "applicantstack": _applicantstack_target,
+    "freshteam": _freshteam_target,
+    "trinethire": _trinethire_target,
+    "polymer": _polymer_target,
+}

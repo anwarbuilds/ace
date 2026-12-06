@@ -1358,6 +1358,14 @@ _NAMED_BOARD_TYPES = frozenset(
         "pinpoint",
         "jazzhr",
         "recruitee",
+        # Chat 10 (DIS-09 part 3).
+        "applicantpro",
+        "careerplug",
+        "trakstar",
+        "applicantstack",
+        "freshteam",
+        "trinethire",
+        "polymer",
     }
 )
 
@@ -1452,6 +1460,14 @@ def board_jobs(
         site = site_for(host)
         markup = (fetch_text or _fetch_text)(site.sitemap) or ""
         return [{"id": item.external_id, "title": item.title, "url": item.url} for item in parse_sitemap(markup, site)]
+
+    if ref.source_type in ("applicantpro", "careerplug", "trakstar", "applicantstack", "freshteam", "trinethire",
+                           "polymer"):
+        # Chat 10 readers: each reads its board page (Trakstar its feed) as text.
+        import importlib
+
+        rows = importlib.import_module(f"backend.app.adapters.{ref.source_type}").board_rows
+        return rows(fetch_text or _fetch_text, ref.token)
 
     if ref.source_type == "recruitee":
         from backend.app.adapters.recruitee import board_rows as recruitee_rows

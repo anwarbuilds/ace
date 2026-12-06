@@ -49,6 +49,13 @@ ACCOUNTS = {
     "teamtailor": ("fictional.teamtailor.com", None),
     "pinpoint": ("fictional.pinpointhq.com", None),
     "recruitee": ("fictional.recruitee.com", None),
+    "applicantpro": ("fictional.applicantpro.com", None),
+    "careerplug": ("fictional", "fictional.careerplug.com"),
+    "trakstar": ("fictional", "fictional.hire.trakstar.com"),
+    "applicantstack": ("fictional", "fictional.applicantstack.com"),
+    "freshteam": ("fictional", "fictional.freshteam.com"),
+    "trinethire": ("40001-fictional", "app.trinethire.com"),
+    "polymer": ("fictional", "jobs.polymer.co"),
     "workday": ("fictional/External", "fictional.wd5.myworkdayjobs.example"),
 }
 

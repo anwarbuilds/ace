@@ -38,7 +38,17 @@ BOARDS = {
     'pinpoint': 'https://birchlabs.pinpointhq.com/en/postings/0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8',
     'jazzhr': 'https://birchlabs.applytojob.com/apply/aB3dE5fG7h/Software-Engineer-New-Grad',
     'recruitee': 'https://birchlabs.recruitee.com/o/software-engineer-new-grad',
+    'applicantpro': 'https://birchlabs.applicantpro.com/jobs/4100001',
+    'careerplug': 'https://birchlabs.careerplug.com/jobs/3600001',
+    'trakstar': 'https://birchlabs.hire.trakstar.com/jobs/fk0abcd/',
+    'applicantstack': 'https://birchlabs.applicantstack.com/x/detail/a2abcdefgh12',
+    'freshteam': 'https://birchlabs.freshteam.com/jobs/AbCdEf123456/software-engineer-new-grad',
+    'trinethire': 'https://app.trinethire.com/companies/40001-birch-labs/jobs/50001-software-engineer-new-grad',
+    'polymer': 'https://jobs.polymer.co/birchlabs/40001',
 }
+
+# Chat 10 readers whose board page (Trakstar: feed) names one company.
+CHAT10_NAMED = ('applicantpro', 'careerplug', 'trakstar', 'applicantstack', 'trinethire', 'polymer')
 
 # A SuccessFactors careers site's job feed: its sitemap.xml (DIS-08), one posting per employer named.
 def successfactors_feed(employers=('Birch Labs',)):
@@ -104,6 +114,24 @@ def fetchers(reader, employers=()):
         return {'results': rows, 'jobPostings': rows}
 
     def page(url, **kwargs):
+        from backend.tests import chat10_boards as chat10
+        name = employers[-1] if employers else 'Birch Labs'
+        if reader == 'applicantpro':
+            return chat10.applicantpro_list() if '/core/jobs/' in url else chat10.applicantpro_board(name)
+        if reader == 'careerplug':
+            return chat10.careerplug_board(chat10.careerplug_row(3600001, 'Software Engineer, New Grad', 'Seattle, WA'),
+                                           name=name)
+        if reader == 'trakstar':
+            return chat10.trakstar_feed(name)
+        if reader == 'applicantstack':
+            return chat10.applicantstack_board(name)
+        if reader == 'trinethire':
+            return chat10.trinethire_board(name)
+        if reader == 'polymer':
+            return chat10.polymer_board(name)
+        if reader == 'freshteam':
+            # The jobs page names no company; each posting's JobPosting names its employer.
+            return chat10.jobposting('Software Engineer, New Grad', name) if '/jobs/' in url else chat10.freshteam_board()
         if reader == 'jazzhr' and url.endswith('/apply'):
             # The board names one company: the board's, or the other employer a conflict names.
             name = employers[-1] if employers else 'Birch Labs'
@@ -378,8 +406,9 @@ def test_unreviewed_structured_conflict_or_shared_board_never_gets_added(db, rea
         with patch.object(service, 'read_board_evidence', with_owner):
             result = add_source(db, text=url, fetch=fetch, post=post, fetch_text=page,
                 robots=lambda host: '', fetch_robots=lambda host: (404, ''), now=NOW)
-        if reader in ('teamtailor', 'jazzhr') or (reader == 'recruitee' and len(employers) == 1):
-            # A Teamtailor feed or a JazzHR board page names only its own company, and Recruitee offers that all
+        if reader in ('teamtailor', 'jazzhr', *CHAT10_NAMED) or (reader == 'recruitee' and len(employers) == 1):
+            # A Teamtailor feed or a JazzHR board page (and the Chat 10 boards' pages and Trakstar's feed) names
+            # only its own company, and Recruitee offers that all
             # name one company make it the board's: a pasted board is added under that name. Recruitee offers
             # naming two companies are a conflict and refused like everywhere else.
             assert result.status == 'added'

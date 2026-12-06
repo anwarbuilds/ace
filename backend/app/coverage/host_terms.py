@@ -36,6 +36,10 @@ def _reading(verdict: str, note: str, url: str) -> PlatformTerms:
     return PlatformTerms(verdict, note, url, _REVIEWED, _RECHECK)
 
 
+def _chat10(note: str, url: str) -> PlatformTerms:
+    return PlatformTerms("unclear", note, url, date(2026, 12, 6), date(2027, 6, 6))
+
+
 # Only what was actually read. Greenhouse, Oracle, Eightfold, employers' own
 # sites and their posting pages have no entry, so they say "Not read".
 TERMS: dict[str, PlatformTerms] = {
@@ -87,5 +91,34 @@ TERMS: dict[str, PlatformTerms] = {
         "GitHub's policy limits scraping, and ACE reads one public file there. "
         "RippleMatch's terms could not be found.",
         "https://docs.github.com/en/site-policy/acceptable-use-policies/github-acceptable-use-policies",
+    ),
+    # Chat 10 (DIS-09 part 3), read 2026-12-06.
+    "applicantpro": _chat10(
+        "isolved's website terms forbid copying isolvedhcm.com. They say nothing about reading public job pages.",
+        "https://www.isolvedhcm.com/terms-of-use",
+    ),
+    "careerplug": _chat10(
+        "Its terms govern customers and users. They say nothing about reading public job pages.",
+        "https://www.careerplug.com/terms-of-service/",
+    ),
+    "trakstar": _chat10(
+        "Its terms bar its clients from screen scraping. They say nothing about visitors reading public boards.",
+        "https://www.trakstar.com/terms/",
+    ),
+    "applicantstack": _chat10(
+        "Swipeclock's terms govern customers. They say nothing about reading public job pages.",
+        "https://www3.swipeclock.com/terms-of-use/",
+    ),
+    "freshteam": _chat10(
+        "Freshworks' website terms forbid copying its sites for distribution. They do not mention automated reading.",
+        "https://www.freshworks.com/site-terms/",
+    ),
+    "trinethire": _chat10(
+        "TriNet's terms forbid scraping trinet.com. The board site's robots.txt allows search use.",
+        "https://www.trinet.com/terms-of-use",
+    ),
+    "polymer": _chat10(
+        "Its terms forbid automated tools that impair the service. They say nothing else about reading public boards.",
+        "https://www.polymer.co/terms",
     ),
 }

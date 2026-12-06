@@ -231,6 +231,13 @@ _BOARD_LABELS = {
     "pinpoint": "Pinpoint",
     "jazzhr": "JazzHR",
     "recruitee": "Recruitee",
+    "applicantpro": "ApplicantPro",
+    "careerplug": "CareerPlug",
+    "trakstar": "Trakstar",
+    "applicantstack": "ApplicantStack",
+    "freshteam": "Freshteam",
+    "trinethire": "TriNet Hire",
+    "polymer": "Polymer",
 }
 
 

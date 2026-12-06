@@ -843,6 +843,107 @@ def _detect_recruitee(
     )
 
 
+def _subdomain_board(host: str, domain: str, reserved, first_segments, segments) -> str | None:
+    """The company label of <company>.<domain> when the path is the board's own, or None."""
+
+    if not host.endswith("." + domain):
+        return None
+    company = host.removesuffix("." + domain)
+    if "." in company or company in reserved or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", company):
+        return None
+    if segments and segments[0].lower() not in first_segments:
+        return None
+    return company
+
+
+def _detect_applicantpro(*, host: str, segments: tuple[str, ...]) -> DetectedSourceIdentity | None:
+    """isolved Talent Acquisition boards: <company>.applicantpro.com/jobs/ or <company>.isolvedhire.com/jobs/."""
+
+    from backend.app.adapters.applicantpro import DOMAINS, RESERVED
+
+    for domain in DOMAINS:
+        company = _subdomain_board(host, domain, RESERVED, ("jobs",), segments)
+        if company is not None:
+            return DetectedSourceIdentity(source_type=SourceType.APPLICANTPRO, source_account=host, source_host=host)
+    return None
+
+
+def _detect_careerplug(*, host: str, segments: tuple[str, ...]) -> DetectedSourceIdentity | None:
+    """CareerPlug boards: <company>.careerplug.com/jobs[/<id>]."""
+
+    from backend.app.adapters.careerplug import RESERVED
+
+    company = _subdomain_board(host, "careerplug.com", RESERVED, ("jobs",), segments)
+    if company is None:
+        return None
+    return DetectedSourceIdentity(source_type=SourceType.CAREERPLUG, source_account=company, source_host=host)
+
+
+def _detect_trakstar(*, host: str, segments: tuple[str, ...]) -> DetectedSourceIdentity | None:
+    """Trakstar Hire boards: <company>.hire.trakstar.com[/jobs/<id>]."""
+
+    from backend.app.adapters.trakstar import RESERVED
+
+    company = _subdomain_board(host, "hire.trakstar.com", RESERVED, ("jobs", "jobfeeds"), segments)
+    if company is None:
+        return None
+    return DetectedSourceIdentity(source_type=SourceType.TRAKSTAR, source_account=company, source_host=host)
+
+
+def _detect_applicantstack(*, host: str, segments: tuple[str, ...]) -> DetectedSourceIdentity | None:
+    """ApplicantStack boards: <company>.applicantstack.com/x/openings or /x/detail/<id>."""
+
+    from backend.app.adapters.applicantstack import RESERVED
+
+    company = _subdomain_board(host, "applicantstack.com", RESERVED, ("x",), segments)
+    if company is None or (len(segments) > 1 and segments[1].lower() not in ("openings", "detail")):
+        return None
+    return DetectedSourceIdentity(source_type=SourceType.APPLICANTSTACK, source_account=company, source_host=host)
+
+
+def _detect_freshteam(*, host: str, segments: tuple[str, ...]) -> DetectedSourceIdentity | None:
+    """Freshteam career sites: <company>.freshteam.com/jobs[/<id>/<title>]."""
+
+    from backend.app.adapters.freshteam import RESERVED
+
+    company = _subdomain_board(host, "freshteam.com", RESERVED, ("jobs",), segments)
+    if company is None:
+        return None
+    return DetectedSourceIdentity(source_type=SourceType.FRESHTEAM, source_account=company, source_host=host)
+
+
+def _detect_trinethire(*, host: str, segments: tuple[str, ...]) -> DetectedSourceIdentity | None:
+    """TriNet Hire boards: app.trinethire.com/companies/<id>-<name>[/jobs[/<id>-<title>]]."""
+
+    from backend.app.adapters.trinethire import HOST, board_account
+
+    if host != HOST or len(segments) < 2 or segments[0].lower() != "companies":
+        return None
+    try:
+        account = board_account(segments[1])
+    except ValueError:
+        return None
+    if len(segments) > 2 and segments[2].lower() != "jobs":
+        return None
+    return DetectedSourceIdentity(source_type=SourceType.TRINETHIRE, source_account=account, source_host=host)
+
+
+def _detect_polymer(*, host: str, segments: tuple[str, ...]) -> DetectedSourceIdentity | None:
+    """Polymer boards: jobs.polymer.co/<company>[/<id>]."""
+
+    from backend.app.adapters.polymer import HOST, board_account
+
+    if host != HOST or not segments or len(segments) > 2:
+        return None
+    try:
+        account = board_account(segments[0])
+    except ValueError:
+        return None
+    if len(segments) == 2 and not segments[1].isdigit():
+        return None
+    return DetectedSourceIdentity(source_type=SourceType.POLYMER, source_account=account, source_host=host)
+
+
 def _detect_rippling(
     *,
     host: str,
@@ -970,6 +1071,13 @@ def detect_source_from_url(
         _detect_pinpoint,
         _detect_jazzhr,
         _detect_recruitee,
+        _detect_applicantpro,
+        _detect_careerplug,
+        _detect_trakstar,
+        _detect_applicantstack,
+        _detect_freshteam,
+        _detect_trinethire,
+        _detect_polymer,
         # Last: it reads only the path, so every named host is tried first.
         _detect_successfactors,
     )

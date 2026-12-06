@@ -169,6 +169,12 @@ def _name_from_url(
         "avature.net",
         "jobvite.com",
         "applytojob.com",
+        "applicantpro.com",
+        "isolvedhire.com",
+        "careerplug.com",
+        "hire.trakstar.com",
+        "applicantstack.com",
+        "freshteam.com",
     ):
         if host.endswith(
             vendor

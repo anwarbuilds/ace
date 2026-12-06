@@ -53,7 +53,10 @@ USER_AGENT = "ACE/0.1 (personal career-intelligence project)"
 # FreeHire's own source names, for the platforms it reads plainly and ACE
 # has a reader for, with the board token's place in FreeHire's identifier.
 PLATFORMS = ("greenhouse", "lever", "ashby", "gem", "workday", "oracle", "successfactors", "bamboohr", "rippling", "icims",
-             "paylocity", "hrmdirect", "pinpoint", "jazzhr", "recruitee")
+             "paylocity", "hrmdirect", "pinpoint", "jazzhr", "recruitee",
+             # Chat 10 (DIS-09 part 3); iSolvedHire is ApplicantPro under another name.
+             "applicantpro", "isolvedhire", "careerplug", "trakstar", "applicantstack", "freshteam", "trinethire",
+             "polymer")
 
 # Platforms FreeHire reads through a proxy, a browser disguise or an anti-bot
 # browser (its proxy.go, fingerprinthttp.go and scraplingtier.go, read
@@ -69,7 +72,19 @@ BYPASSED = frozenset({
 assert not BYPASSED & set(PLATFORMS)
 
 # FreeHire's name for a platform where ACE's source type differs.
-ACE_SOURCE_TYPES = {"oracle": "oracle_recruiting", "hrmdirect": "clearcompany"}
+ACE_SOURCE_TYPES = {"oracle": "oracle_recruiting", "hrmdirect": "clearcompany", "isolvedhire": "applicantpro"}
+
+# "<board>:<posting id>" for the Chat 10 readers: the board's page from its token.
+_BOARD_PAGES = {
+    "applicantpro": "https://{board}.applicantpro.com/jobs/",
+    "isolvedhire": "https://{board}.isolvedhire.com/jobs/",
+    "careerplug": "https://{board}.careerplug.com/jobs",
+    "trakstar": "https://{board}.hire.trakstar.com/",
+    "applicantstack": "https://{board}.applicantstack.com/x/openings",
+    "freshteam": "https://{board}.freshteam.com/jobs",
+    "trinethire": "https://app.trinethire.com/companies/{board}/jobs",
+    "polymer": "https://jobs.polymer.co/{board}",
+}
 
 # Roles the registration check could pass; it judges each board itself.
 CATEGORIES = ",".join((
@@ -150,6 +165,10 @@ def board_of(item: dict) -> tuple[str, str, str | None] | None:
         token = external.split(":", 1)[0].strip()
         if token and "/" not in token and "." not in token:
             candidates.insert(0, template.format(token=token) + "/jobs/1")
+    if platform in _BOARD_PAGES and ":" in external:
+        board = external.split(":", 1)[0].strip().lower()
+        if board and "/" not in board and "." not in board:
+            candidates.insert(0, _BOARD_PAGES[platform].format(board=board))
     if platform == "recruitee" and ":" in external:
         # "<company>:<offer id>", the company's career site on recruitee.com.
         board = external.split(":", 1)[0].strip().lower()
