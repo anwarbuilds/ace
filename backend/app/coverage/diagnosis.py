@@ -41,7 +41,9 @@ from backend.app.coverage.probing import (
     domain_candidates,
     find_eightfold_board,
     find_board,
+    find_own_site_board,
     linked_board_belongs_to,
+    own_careers_hosts,
     refuses_automation,
     page_claims_another_company,
     looks_like_a_parked_domain,
@@ -211,6 +213,10 @@ def diagnose(
 
     budget = MAX_PAGES_PER_COMPANY
 
+    # Sites that said they are this company, with the pages read there: an
+    # own careers site is tried on them when no known board turns up (DIS-19).
+    own_sites: list[tuple[str, list[str]]] = []
+
     # A website a lead names (a YC company's own, from its list) goes before
     # any address guessed from the name.
     hinted = [
@@ -265,6 +271,8 @@ def diagnose(
             landing,
         )
 
+        site_pages = [landing] if landing else []
+
         for url in _pages_to_read(
             root,
             host,
@@ -294,6 +302,9 @@ def diagnose(
                 continue
 
             saw_site = True
+
+            if html is not landing:
+                site_pages.append(html)
 
             identified = (
                 identified
@@ -399,6 +410,7 @@ def diagnose(
                 )
 
         if identified:
+            own_sites.append((host, site_pages))
             # Their own site has been read. Further guesses are other
             # spellings of the same name, and at this point a match is
             # more likely to be a lookalike than a second site.
@@ -470,6 +482,28 @@ def diagnose(
             candidate=eightfold,
         )
 
+    # Their own careers site, when it lists its jobs where a search engine
+    # would find them: a sitemap its robots.txt allows, pages with JobPosting.
+    own_reason = ""
+    if own_sites:
+        own, own_reason = find_own_site_board(
+            company,
+            [found for host, pages in own_sites for found in own_careers_hosts(host, pages)],
+            fetch_text=fetch_text,
+            fetch_robots=(
+                _fetch_robots
+                if fetch_text is _fetch_text
+                else (lambda host: fetch_text(f"https://{host}/robots.txt") or "")
+            ),
+        )
+        if own is not None:
+            return Diagnosis(
+                company=company,
+                outcome=REACHED,
+                detail=own.evidence,
+                candidate=own,
+            )
+
     if saw_empty_board:
         return Diagnosis(
             company=company,
@@ -491,6 +525,11 @@ def diagnose(
                 "Usually a careers page that "
                 "builds itself in the browser, "
                 "or a board hosted in-house."
+                + (
+                    f" Its own careers site cannot be read: {own_reason}."
+                    if own_reason
+                    else ""
+                )
             ),
         )
 

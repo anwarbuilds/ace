@@ -708,7 +708,22 @@ def canonical_job(
         employment_type=(
             str(employment or "").strip().lower() or None
         ),
+        # Discovery-only: the employer the page names, for the identity check
+        # before an own careers site is added (DIS-19).
+        hiring_organizations=_hiring(posting),
     )
+
+
+def _hiring(posting: dict) -> tuple[str, ...]:
+    found = posting.get("hiringOrganization")
+    found = found if isinstance(found, list) else [found]
+    names = []
+    for item in found:
+        name = item.get("name") if isinstance(item, dict) else item if isinstance(item, str) else None
+        name = " ".join(unescape_fully(str(name or "")).split())
+        if name and name not in names:
+            names.append(name)
+    return tuple(names)
 
 
 def _due(
