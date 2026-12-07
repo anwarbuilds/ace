@@ -4,13 +4,45 @@
 >
 > Read this when: you touch an adapter, the scheduler, conditional HTTP, retries, identity and diffing, or see a source misbehave.
 
+## Workday priority: asked daily, signed requests, FreeHire's Workday postings (2026-12-06 Pacific)
+
+Owner, 2026-12-06: get Workday back to the speed ACE read it at, "our running priority until it is solved", by honest
+routes only. PR #74, commit `651f432`.
+
+- **Workday is asked again every day** (`scheduling/holds.py`). Each bot check stops every Workday read for one day,
+  however many came in a row; the count is still kept and logged (`checks_in_row`). No request leaves during a stop
+  and a restart keeps it, as before. When Workday answers, the pace climbs back by itself (6 a minute, up a quarter
+  after 20 answers in a row, to 150).
+- **Signed Workday requests** (`adapters/web_bot_auth.py`). Every request the Workday client sends carries a Web Bot
+  Auth signature (HTTP Message Signatures, RFC 9421; draft-meunier-web-bot-auth-architecture-02):
+  `Signature-Agent: "https://ace.opik.net"`, a `Signature-Input` over `@authority` and `signature-agent` that lives a
+  minute, with a fresh nonce and `tag="web-bot-auth"`, and the Ed25519 `Signature`. The key is made on the server only,
+  readable only by the services' user, mounted read only into the API and the scheduler (`WEB_BOT_AUTH_KEY_FILE`,
+  `WEB_BOT_AUTH_AGENT`); it is never in Git, `.env` or a dump, and without those settings nothing is signed. The public
+  key list is served at `/.well-known/http-message-signatures-directory` (the web passes on the API's
+  `/api/bot/key-directory`, itself signed with `tag="http-message-signatures-directory"` over `("@authority";req)`),
+  and `/bot` says what the reader is and how to keep it off a site. A signature alone changes nothing: it counts once
+  Cloudflare verifies ACE (the owner's BotBase submission), and then Workday's own settings decide. Tests check the
+  draft's worked example byte for byte.
+- **FreeHire's Workday postings as copies** (`adapters/freehire_copies.py`, source `freehire`, account `workday`,
+  hourly). FreeHire's public API (US, full time, the nine software categories, opened in the last 14 days,
+  `source=workday`, 100 a page, a second apart) gives Workday postings, including boards ACE never registered. A
+  posting is kept only when its title could pass, it names an employer's own Workday posting (`external_id`
+  `host/site:/job/...` gives `https://host/site/job/...`; FreeHire's `/api/v1/go/` links are never used, robots forbid
+  them), ACE did not read that board directly in the last six hours, and ACE does not hold that requisition open on the
+  board, as a Simplify copy or as a zapply copy. Copies are feed copies: never coverage (`MULTI_EMPLOYER_SOURCES`,
+  `FEED_SOURCES`), never moved to a faster cadence, closed when they leave FreeHire's window. A 401, 403, 405 or 429
+  backs off like any source; a challenge or a robots refusal stops that read. A read past 3,000 postings is partial and
+  closes nothing. Known limit: a read that keeps no copy is refused as an empty snapshot and counts as a failed read.
+
 ## Chat 10: real pace, longer Workday stops, own careers sites and readers part 3 (2026-12-04 to 2026-12-06 Pacific)
 
 - **Partial only after a clean day** (`scheduling/runtime.py`, `_last_failure_at`). Chat 9's rule still marked every
   pull Partial: about 30 boards flap (a good read now and then, so always "reading fine"). A failure now marks a pull
   only when the board had no failure in the day before. A restart forgets the last failure, so the first hours after a
   restart can still show some Partial pulls: measure on a window after that.
-- **Workday stops grow** (`scheduling/holds.py`, `scheduling/lasting_holds.py`, owner 2026-12-05). Each bot check in a
+- **Workday stops grow** (`scheduling/holds.py`, `scheduling/lasting_holds.py`, owner 2026-12-05). Status 2026-12-06:
+  superseded, every stop now lasts a day (above). Each bot check in a
   row doubles the stop: 1, 2, 4, then 7 days at most; Workday's first plain answer resets it. A check while a stop is
   in force neither counts nor lengthens it. The count is written with the end (`platform_holds.workday`
   `{until, checks_in_row}`) and read back at start; a mark from before the count stands for one check. The Workday

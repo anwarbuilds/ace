@@ -29,6 +29,7 @@ from backend.app.adapters.lever import LEVER_API_HOST_BY_JOB_HOST
 from backend.app.adapters.simplify import FEED_URLS
 from backend.app.adapters.zapply import LIST_URLS as ZAPPLY_LIST_URLS
 from backend.app.adapters.workable_feed import FEED_HOST as WORKABLE_FEED_HOST, FEED_URL as WORKABLE_FEED_URL
+from backend.app.adapters.freehire_copies import API as FREEHIRE_API, HOST as FREEHIRE_HOST
 from backend.app.adapters.sitemap_jobs import site_for
 from backend.app.coverage.held_out import is_held_out
 from backend.app.coverage.probing import (
@@ -308,6 +309,9 @@ def read_targets(
 
     if source_type == "workable_feed":
         return (HostTarget(WORKABLE_FEED_HOST, "feed", (urlsplit(WORKABLE_FEED_URL).path,)),)
+
+    if source_type == "freehire":
+        return (HostTarget(FREEHIRE_HOST, "feed", (urlsplit(FREEHIRE_API).path,)),)
 
     fixed = {
         "amazon": ("www.amazon.jobs", "employer_site", ("/search.json",)),

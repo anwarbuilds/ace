@@ -213,11 +213,13 @@ def plain(url="https://contoso.wd1.myworkdayjobs.example/Careers/siteMap.xml"):
     return httpx.Response(200, text="<urlset/>", request=httpx.Request("GET", url))
 
 
-def test_stops_double_up_to_a_week() -> None:
-    assert [bot_check_stop_seconds(n) // DAY for n in (1, 2, 3, 4, 5, 9)] == [1, 2, 4, 7, 7, 7]
+def test_every_stop_lasts_a_day_however_many_checks_came_in_a_row() -> None:
+    # Owner, 2026-12-07: keep asking Workday every day until it answers again.
+    assert [bot_check_stop_seconds(n) // DAY for n in (1, 2, 3, 4, 5, 9)] == [1, 1, 1, 1, 1, 1]
+    assert all(bot_check_stop_seconds(n) == DAY for n in (1, 2, 9))
 
 
-def test_each_bot_check_in_a_row_doubles_the_stop_and_a_plain_answer_starts_over() -> None:
+def test_each_bot_check_in_a_row_is_counted_and_a_plain_answer_starts_over() -> None:
     clock = {"now": 100.0}
     written: list[tuple[datetime, int]] = []
     hold = PlatformHold(clock=lambda: clock["now"])
@@ -238,7 +240,7 @@ def test_each_bot_check_in_a_row_doubles_the_stop_and_a_plain_answer_starts_over
     with pytest.raises(PlatformHeld):
         check(challenge())
     assert hold.checks_in_row() == 2 and hold.held()
-    clock["now"] += 2 * DAY - 60
+    clock["now"] += DAY - 60
     assert hold.held()
     clock["now"] += 61
     assert not hold.held()

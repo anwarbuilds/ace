@@ -64,6 +64,8 @@ PUBLIC = frozenset(
         "/api/auth/reset/confirm",
         "/api/extension/pair",
         "/api/auth/setup",
+        # ACE's public key list for Web Bot Auth: only the public half.
+        "/api/bot/key-directory",
     }
 )
 

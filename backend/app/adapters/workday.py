@@ -98,6 +98,11 @@ from backend.app.adapters.sitemap_jobs import (
     _text as posting_text,
     parse_posting_page,
 )
+from backend.app.adapters.web_bot_auth import (
+    Signer,
+    configured_signer,
+    sign_requests,
+)
 from backend.app.models.job import (
     CanonicalJob,
     JobList,
@@ -481,14 +486,23 @@ def held_before_sending(
     return check
 
 
+_CONFIGURED_SIGNER = object()
+
+
 def workday_client(
     *,
     hold: PlatformHold | None = None,
     accept: str = "application/json",
     transport: httpx.BaseTransport | None = None,
+    signer: Signer | None | object = _CONFIGURED_SIGNER,
 ) -> httpx.Client:
     """The client every Workday read uses: ACE's honest name, the standard
-    cipher list, and a stop at the first bot check."""
+    cipher list, a stop at the first bot check, and, once a key is
+    configured, ACE's Web Bot Auth signature on every request (owner,
+    2026-12-07): the honest way to be told apart from other readers."""
+
+    if signer is _CONFIGURED_SIGNER:
+        signer = configured_signer()
 
     return httpx.Client(
         timeout=REQUEST_TIMEOUT_SECONDS,
@@ -501,7 +515,10 @@ def workday_client(
             "request": [
                 held_before_sending(
                     hold
-                )
+                ),
+                sign_requests(
+                    signer  # type: ignore[arg-type]
+                ),
             ],
             "response": [
                 stop_at_bot_check(

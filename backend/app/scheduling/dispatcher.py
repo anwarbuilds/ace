@@ -127,6 +127,10 @@ from backend.app.adapters.zapply import (
 from backend.app.adapters.simplify import (
     fetch_simplify_jobs,
 )
+from backend.app.adapters.freehire_copies import (
+    SOURCE as FREEHIRE_SOURCE,
+    fetch_freehire_copies,
+)
 from backend.app.adapters.workable_feed import (
     SOURCE as WORKABLE_FEED_SOURCE,
     fetch_workable_feed_jobs,
@@ -2271,6 +2275,232 @@ _WORKABLE_FEED_LOG = logging.getLogger(
 )
 
 
+class FreehireCopiesSourceFetcher:
+    """Dispatch adapter for FreeHire's Workday postings (owner, 2026-12-07).
+
+    Copies are pointers like Simplify's: kept only for a posting whose title
+    could pass, on a Workday board ACE does not read directly now, whose
+    requisition ACE does not already hold open. Never handed to the
+    employer-page check: the copy carries FreeHire's description, and ACE
+    sends Workday no request for a copy.
+    """
+
+    def __init__(
+        self,
+        *,
+        fetcher: Callable[..., tuple] = fetch_freehire_copies,
+        clock: Clock = utc_now,
+        could_pass: (
+            Callable[[str, str], bool] | None
+        ) = None,
+        read_directly_factory: (
+            Callable[[], Callable[[str], bool]] | None
+        ) = None,
+        held: (
+            Callable[[dict[str, tuple[str, set[str]]]], set[str]] | None
+        ) = None,
+        names: (
+            Callable[[], dict[str, str]] | None
+        ) = None,
+    ) -> None:
+        self._fetcher = fetcher
+        self._clock = clock
+        self._could_pass = could_pass
+        self._read_directly_factory = read_directly_factory
+        self._held = held
+        self._names = names
+
+    def __call__(
+        self,
+        source: SourceDefinition,
+    ) -> FetchedSourceSnapshot:
+        """Read FreeHire's Workday postings once."""
+
+        if source.source_type != SourceType.FREEHIRE:
+            raise ValueError(
+                "FreehireCopiesSourceFetcher requires a FREEHIRE SourceDefinition."
+            )
+
+        jobs, stats = self._fetcher(
+            could_pass=(
+                self._could_pass
+                if self._could_pass is not None
+                else _copy_title_could_pass(FREEHIRE_SOURCE)
+            ),
+            read_directly=(
+                self._read_directly_factory()
+                if self._read_directly_factory is not None
+                else None
+            ),
+            held=self._held,
+            names=self._names,
+        )
+
+        _FREEHIRE_COPIES_LOG.info(
+            "freehire_copies_read requests=%d postings=%d unlinked=%d could_pass=%d read_directly=%d held=%d copies=%d complete=%d",
+            stats.requests,
+            stats.postings,
+            stats.unlinked,
+            stats.could_pass,
+            stats.read_directly,
+            stats.held,
+            stats.copies,
+            int(stats.complete),
+        )
+
+        return FetchedSourceSnapshot(
+            source_definition=source,
+            detected_at=self._clock(),
+            jobs=tuple(
+                jobs
+            ),
+            complete=stats.complete,
+        )
+
+
+_FREEHIRE_COPIES_LOG = logging.getLogger(
+    "ace.scheduler.freehire_copies"
+)
+
+
+def _copy_title_could_pass(
+    source: str,
+) -> Callable[[str, str], bool]:
+    """The gate's title test for one read of a list, remembered per title."""
+
+    from functools import lru_cache
+
+    @lru_cache(maxsize=20_000)
+    def could_pass(
+        title: str,
+        company: str,
+    ) -> bool:
+        return build_detail_predicate(
+            source=source,
+            company_name=company,
+        )(
+            title
+        )
+
+    return could_pass
+
+
+def _workday_board_names() -> dict[str, str]:
+    """ACE's own name for each Workday board it holds, by board in lower case."""
+
+    from sqlalchemy import select
+
+    from backend.app.db.models import (
+        JobSourceRecord,
+    )
+    from backend.app.db.session import (
+        SessionLocal,
+    )
+
+    with SessionLocal() as session:
+        return {
+            account.lower(): name
+            for account, name in session.execute(
+                select(
+                    JobSourceRecord.source_account,
+                    JobSourceRecord.company_name,
+                ).where(
+                    JobSourceRecord.source_type == SourceType.WORKDAY.value,
+                )
+            ).all()
+            if name
+        }
+
+
+def _held_workday_requisitions(
+    candidates: dict[str, tuple[str, set[str]]],
+) -> set[str]:
+    """The FreeHire copies whose posting ACE already holds open.
+
+    By board and requisition: from the employer's own Workday board, or as a
+    Simplify copy (by its link) or a zapply copy (by its link code). Read once
+    per poll, in a short session of its own.
+    """
+
+    from collections import defaultdict
+    from urllib.parse import urlsplit
+
+    from sqlalchemy import func, select
+
+    from backend.app.adapters.zapply import (
+        workday_posting,
+        workday_requisitions,
+    )
+    from backend.app.db.models import (
+        JobRecord,
+    )
+    from backend.app.db.session import (
+        SessionLocal,
+    )
+    from backend.app.discovery.detector import (
+        detect_source_from_url,
+    )
+
+    boards = sorted({board.lower() for board, _requisitions in candidates.values()})
+
+    open_requisitions: dict[str, set[str]] = defaultdict(set)
+
+    if not boards:
+        return set()
+
+    with SessionLocal() as session:
+        for start in range(0, len(boards), 500):
+            for account, external_id in session.execute(
+                select(
+                    JobRecord.source_account,
+                    JobRecord.external_id,
+                ).where(
+                    JobRecord.source == SourceType.WORKDAY.value,
+                    func.lower(JobRecord.source_account).in_(boards[start:start + 500]),
+                    JobRecord.is_active.is_(True),
+                )
+            ).all():
+                open_requisitions[account.lower()].update(
+                    workday_requisitions(external_id)
+                )
+
+        for (url,) in session.execute(
+            select(
+                JobRecord.official_url,
+            ).where(
+                JobRecord.source == SourceType.SIMPLIFY.value,
+                JobRecord.is_active.is_(True),
+                JobRecord.official_url.ilike("%.myworkday%"),
+            )
+        ).all():
+            detected = detect_source_from_url(url)
+            if detected is not None and detected.source_type == SourceType.WORKDAY:
+                open_requisitions[detected.source_account.lower()].update(
+                    workday_requisitions(urlsplit(url).path)
+                )
+
+        for (url,) in session.execute(
+            select(
+                JobRecord.official_url,
+            ).where(
+                JobRecord.source == SourceType.ZAPPLY.value,
+                JobRecord.is_active.is_(True),
+                JobRecord.official_url.ilike("%/workday-%"),
+            )
+        ).all():
+            code = urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]
+            found = workday_posting(code, boards)
+            if found is not None:
+                board, requisition = found
+                open_requisitions[board.lower()].add(requisition.lower())
+
+    return {
+        key
+        for key, (board, requisitions) in candidates.items()
+        if requisitions & open_requisitions[board.lower()]
+    }
+
+
 def _feed_title_could_pass() -> Callable[[str, str], bool]:
     """The gate's title test for one read of a file, remembered per title.
 
@@ -3123,6 +3353,15 @@ def build_default_source_dispatcher() -> (
                         _stored_validators
                     ),
                     held=_held_workable_postings,
+                )
+            ),
+            SourceType.FREEHIRE: (
+                FreehireCopiesSourceFetcher(
+                    read_directly_factory=(
+                        _registered_board_check
+                    ),
+                    held=_held_workday_requisitions,
+                    names=_workday_board_names,
                 )
             ),
             SourceType.SIMPLIFY: (

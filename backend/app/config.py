@@ -210,6 +210,12 @@ class Settings(BaseSettings):
     # names for US software postings become leads; the lead check reads each
     # one itself before it adds it (DIS-02, owner, November 22, 2026).
     freehire_harvest_enabled: bool = True
+    # ACE's Web Bot Auth key (adapters/web_bot_auth.py, owner, 2026-12-07):
+    # the Ed25519 private key's PEM file, mounted read-only and never in Git
+    # or .env, and the origin that lists its public half. Both unset: no
+    # request is signed and the key list answers "not found".
+    web_bot_auth_key_file: str | None = None
+    web_bot_auth_agent: str | None = None
     yc_names_enabled: bool = True
     hn_hiring_enabled: bool = True
 

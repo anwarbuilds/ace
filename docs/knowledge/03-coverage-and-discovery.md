@@ -10,6 +10,20 @@ Concurrent extension usage caused one safe scheduler rollback. A timestamp-only 
 >
 > Read this when: a company or role was missed, you add a company or reader, or you judge whether a site may be read at all.
 
+## Workday priority: FreeHire's Workday postings while Workday is stopped (2026-12-06 Pacific)
+
+- **Why** (owner, 2026-12-06): while Workday answers ACE with bot checks, a new role on a Workday board ACE never
+  registered reaches no one: the second doors and own sites cover only employers ACE already knows. FreeHire reads
+  Workday career sites under its own name and offers them through a public API whose terms allow a tool one person
+  runs for their own search. The owner's rule: reading a third party that holds Workday postings and allows ACE to read
+  it is fine, however that site got them; ACE itself still never gets around a refusal.
+- **How it counts.** A FreeHire copy is a pointer to the employer's own Workday posting, like a Simplify, zapply or
+  Workable file copy: shown on Pulls, never counted as coverage, and dropped once ACE holds the same requisition open.
+  The Scoreboard's "ace has it only because a list it reads" line names FreeHire's Workday postings. Details: topic 02.
+- **The other routes**, in order: the daily retry (Workday asked once a day after each stop), signed requests (Web Bot
+  Auth) with the owner's Cloudflare verified-bot submission, and the second doors and own sites from Chats 9 and 10.
+  Never relays, proxies, other addresses, challenge solvers, browser disguise or paid fetch-on-request services.
+
 ## Chat 10 discovery: own careers sites, readers in leads, more second doors (2026-12-04 to 2026-12-06 Pacific)
 
 - **The lead check finds own careers sites** (DIS-19, owner 2026-12-06: add by itself; `coverage/probing.py`
