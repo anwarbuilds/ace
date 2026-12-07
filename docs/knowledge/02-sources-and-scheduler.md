@@ -4,6 +4,46 @@
 >
 > Read this when: you touch an adapter, the scheduler, conditional HTTP, retries, identity and diffing, or see a source misbehave.
 
+## Chat 10: real pace, longer Workday stops, own careers sites and readers part 3 (2026-12-04 to 2026-12-06 Pacific)
+
+- **Partial only after a clean day** (`scheduling/runtime.py`, `_last_failure_at`). Chat 9's rule still marked every
+  pull Partial: about 30 boards flap (a good read now and then, so always "reading fine"). A failure now marks a pull
+  only when the board had no failure in the day before. A restart forgets the last failure, so the first hours after a
+  restart can still show some Partial pulls: measure on a window after that.
+- **Workday stops grow** (`scheduling/holds.py`, `scheduling/lasting_holds.py`, owner 2026-12-05). Each bot check in a
+  row doubles the stop: 1, 2, 4, then 7 days at most; Workday's first plain answer resets it. A check while a stop is
+  in force neither counts nor lengthens it. The count is written with the end (`platform_holds.workday`
+  `{until, checks_in_row}`) and read back at start; a mark from before the count stands for one check. The Workday
+  reader asks a request hook before sending (`held_before_sending`), so no request leaves during a stop (on Dec 3 and
+  4 requests already waiting on the pace went out about 10 seconds after a bot check).
+- **The capacity box counts the real pace** (`scheduling/pace_record.py`, `coverage/capacity.py`). Each maintenance run
+  writes the scheduler's own pace by platform (`recall_runs.summary.pace`); the box uses it while it is under 90 minutes
+  old (`asked_from: scheduler`), else the plan with gone boards slowed. A stopped platform is left out of both sides
+  (`platforms_stopped`). Held turns are no longer counted as reads. Before: a stopped Workday's skipped turns counted as
+  reads and as asks, and the box said "behind" at 88% while the reading boards read at about 92% of plan.
+- **Own careers sites** (`adapters/sitemap_jobs.py`, own-site layout): when a site's `/sitemap.xml` has no Radancy
+  posting, the reader takes the sitemaps robots.txt names on the same site (job ones first, three at most), keeps
+  robots rules for sitemaps and postings, and takes a posting as a job segment plus an id token (or a number at a
+  title's end or start), preferring English across languages and index parts. Postings carry their JobPosting's
+  `hiringOrganization` (`canonical_job`), which the lead check uses.
+- **New readers** (DIS-09 part 3), each answering plainly from ACE's server under its honest name, each reading details
+  only for titles the gate could pass (`listed_details`), each a partial read (`complete=False`) when it cannot prove
+  the list is whole: ApplicantPro and iSolvedHire (`adapters/applicantpro.py`, one platform; board = host; the board
+  page names its site number and list settings, the list is `/core/jobs/<n>?getParams=<json>`), CareerPlug
+  (`adapters/careerplug.py`, board = subdomain; 30 postings a page, at most 25 pages), Trakstar Hire
+  (`adapters/trakstar.py`, `/jobfeeds/<account>` RSS with each description), ApplicantStack
+  (`adapters/applicantstack.py`, one openings table), Freshteam (`adapters/freshteam.py`, job cards; the page names no
+  company, so identity uses the first posting's JobPosting employer), TriNet Hire (`adapters/trinethire.py`, board =
+  `<id>-<name>`) and Polymer (`adapters/polymer.py`). Shared posting-page helpers: `adapters/posting_pages.py`.
+- **Not read:** HiringThing (its website and terms answer 403), Cornerstone (its terms forbid robots and its list needs
+  a token), JobScore (bot check, 403) and Keka (robots disallow everything but `/careers`, whose list loads from a
+  disallowed path), the first two by owner choice.
+- **Release** (API and scheduler 259c913 from folder `chat10-release-20261206T2125Z`, close passed 2026-12-06T21:26Z).
+  The first attempt (`chat10-release-20261206T2100Z`) rolled back both services at 21:13Z, no data touched: its log
+  check met two messages from boards already failing before (Shopify's page carries no turbo-stream data since
+  2026-10-30; one iCIMS sitemap lists no postings since 2026-12-04). Lesson: run a release's log check on the live
+  scheduler log before launching; Chat 9's check covered only a six-hour sample.
+
 ## Chat 9: gone boards, a lasting Workday stop and readers part 2 (2026-12-01 to 2026-12-03 Pacific)
 
 - **Gone boards are asked less often** (`scheduling/runtime.py`, `GONE_*`). A board that answered 404, 410 or an empty

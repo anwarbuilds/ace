@@ -97,6 +97,13 @@ from backend.app.adapters.jazzhr import (
 from backend.app.adapters.recruitee import (
     fetch_recruitee_jobs,
 )
+from backend.app.adapters.applicantpro import fetch_applicantpro_jobs
+from backend.app.adapters.applicantstack import fetch_applicantstack_jobs
+from backend.app.adapters.careerplug import fetch_careerplug_jobs
+from backend.app.adapters.freshteam import fetch_freshteam_jobs
+from backend.app.adapters.polymer import fetch_polymer_jobs
+from backend.app.adapters.trakstar import fetch_trakstar_jobs
+from backend.app.adapters.trinethire import fetch_trinethire_jobs
 from backend.app.adapters.google import (
     fetch_google_jobs,
 )
@@ -1602,7 +1609,7 @@ class SuccessFactorsSourceFetcher:
 
 class ListedBoardSourceFetcher:
     """Dispatch adapter for boards read as one list (BambooHR, Rippling, Paylocity, ClearCompany, Teamtailor, Pinpoint, JazzHR, Recruitee;
-    DIS-09).
+    ApplicantPro, CareerPlug, Trakstar, ApplicantStack, Freshteam, TriNet Hire, Polymer; DIS-09).
 
     Descriptions are fetched only for titles the gate could pass, and kept
     between polls in the shared reading store.
@@ -3066,6 +3073,19 @@ def build_default_source_dispatcher() -> (
                     fetcher=fetch_recruitee_jobs,
                 )
             ),
+            # Chat 10 readers (DIS-09 part 3).
+            **{
+                source_type: ListedBoardSourceFetcher(source_type, fetcher=fetcher)
+                for source_type, fetcher in (
+                    (SourceType.APPLICANTPRO, fetch_applicantpro_jobs),
+                    (SourceType.CAREERPLUG, fetch_careerplug_jobs),
+                    (SourceType.TRAKSTAR, fetch_trakstar_jobs),
+                    (SourceType.APPLICANTSTACK, fetch_applicantstack_jobs),
+                    (SourceType.FRESHTEAM, fetch_freshteam_jobs),
+                    (SourceType.TRINETHIRE, fetch_trinethire_jobs),
+                    (SourceType.POLYMER, fetch_polymer_jobs),
+                )
+            },
             SourceType.SUCCESSFACTORS: (
                 SuccessFactorsSourceFetcher(
                     validator_lookup=(

@@ -349,7 +349,8 @@ USER_AGENT = (
 # standard OpenSSL list, what curl and most tools offer, and keeps its
 # honest name above: no browser disguise, proxy or other address. A bot
 # check is still an answer: at the first one, every Workday read in the
-# process stops for a day and nothing is retried.
+# process stops for a day and nothing is retried; each further bot check in a
+# row doubles the stop, up to a week (scheduling/holds.py, owner 2026-12-04).
 BOT_CHECK_HOLD_SECONDS = 24 * 60 * 60
 
 _STANDARD_TLS: ssl.SSLContext | None = None
@@ -397,30 +398,85 @@ def stop_at_bot_check(
         if not is_bot_check(
             response
         ):
+            # A plain answer: the next bot check stops Workday for a day
+            # again (owner, 2026-12-04).
+            if (
+                hold is not None
+                and response.status_code < 400
+            ):
+                answered = getattr(
+                    hold,
+                    "answered",
+                    None,
+                )
+
+                if answered is not None:
+                    answered()
+
             return
 
-        LOGGER.info(
-            "workday_bot_check host=%s status=%d held_hours=%d",
-            response.request.url.host,
-            response.status_code,
-            BOT_CHECK_HOLD_SECONDS // 3600,
-        )
+        seconds = BOT_CHECK_HOLD_SECONDS
 
         if hold is not None:
-            # Written down where a restart finds it (owner, 2026-12-02).
-            getattr(
+            # Written down where a restart finds it (owner, 2026-12-02); each
+            # bot check in a row doubles the stop, up to a week (2026-12-04).
+            stop = getattr(
                 hold,
-                "hold_lasting",
-                hold.hold,
-            )(
-                BOT_CHECK_HOLD_SECONDS
+                "stop_after_bot_check",
+                None,
             )
+
+            if stop is not None:
+                seconds = stop()
+
+            else:
+                getattr(
+                    hold,
+                    "hold_lasting",
+                    hold.hold,
+                )(
+                    BOT_CHECK_HOLD_SECONDS
+                )
+
+        LOGGER.info(
+            "workday_bot_check host=%s status=%d held_hours=%d checks_in_row=%d",
+            response.request.url.host,
+            response.status_code,
+            seconds // 3600,
+            (
+                hold.checks_in_row()
+                if hold is not None
+                and hasattr(
+                    hold,
+                    "checks_in_row",
+                )
+                else 1
+            ),
+        )
 
         from backend.app.scheduling.holds import PlatformHeld
 
         raise PlatformHeld(
             "workday is paused after refusals; this read waits for the pause to end"
         )
+
+    return check
+
+
+def held_before_sending(
+    hold: PlatformHold | None,
+) -> Callable[[httpx.Request], None]:
+    """A request hook: a request that waited its turn (the pace) while a stop
+    began is not sent (2026-12-04: such requests reached Workday about ten
+    seconds after its bot checks)."""
+
+    def check(
+        request: httpx.Request,
+    ) -> None:
+        if hold is not None:
+            hold.check(
+                "workday"
+            )
 
     return check
 
@@ -442,6 +498,11 @@ def workday_client(
         },
         verify=standard_tls(),
         event_hooks={
+            "request": [
+                held_before_sending(
+                    hold
+                )
+            ],
             "response": [
                 stop_at_bot_check(
                     hold

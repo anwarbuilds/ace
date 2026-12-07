@@ -75,7 +75,7 @@ def test_a_restart_resumes_the_hold_and_a_lasting_hold_is_written_down():
     clock = {"now": 100.0}
     written: list[datetime] = []
     hold = PlatformHold(clock=lambda: clock["now"])
-    hold.keep_lasting_with(written.append)
+    hold.keep_lasting_with(lambda until, count: written.append(until))
 
     until = hold.hold_lasting(BOT_CHECK_HOLD_SECONDS, now=NOW)
     assert until == NOW + timedelta(days=1) and written == [until]
@@ -94,7 +94,7 @@ def test_a_restart_resumes_the_hold_and_a_lasting_hold_is_written_down():
 def test_a_hold_that_cannot_be_written_down_still_stands():
     hold = PlatformHold(clock=lambda: 100.0)
 
-    def broken(_until):
+    def broken(_until, _count):
         raise RuntimeError("database unavailable")
 
     hold.keep_lasting_with(broken)
@@ -106,7 +106,7 @@ def test_a_hold_that_cannot_be_written_down_still_stands():
 def test_a_bot_check_starts_a_lasting_hold():
     written: list[datetime] = []
     hold = PlatformHold(clock=lambda: 100.0)
-    hold.keep_lasting_with(written.append)
+    hold.keep_lasting_with(lambda until, count: written.append(until))
     request = httpx.Request("GET", "https://fabrikam.wd5.myworkdayjobs.example/External/siteMap.xml")
     response = httpx.Response(429, headers={"cf-mitigated": "challenge"}, request=request)
 

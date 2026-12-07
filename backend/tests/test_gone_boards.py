@@ -224,7 +224,9 @@ def test_only_a_board_that_was_reading_fine_makes_a_pull_partial() -> None:
     mixed.run_due_sources()
     activity = mixed.activity_since(NOW - timedelta(minutes=1))
 
-    assert activity.failed == 3
+    # A turn its platform's stop held back made no request: no read, no failure (2026-12-04).
+    assert activity.failed == 2
+    assert activity.sources_attempted == 2
     assert activity.failed_new == 1
 
 

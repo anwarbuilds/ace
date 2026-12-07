@@ -548,6 +548,10 @@ REGISTRATION_POLL_INTERVAL_SECONDS = {
     # minutes the first time it produces a passing role.
     "workday": 3600,
     "oracle_recruiting": 3600,
+    # An employer's own careers site (DIS-19) lists every posting in a
+    # sitemap that can run to thousands of entries: hourly until it
+    # produces a passing role, like the second doors added by hand.
+    "jobposting_sitemap": 3600,
 }
 
 

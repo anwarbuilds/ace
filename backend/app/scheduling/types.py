@@ -68,6 +68,16 @@ class SourceType(StrEnum):
     JAZZHR = "jazzhr"
     # Recruitee career sites (DIS-09, Chat 9): its documented public offers API.
     RECRUITEE = "recruitee"
+    # Readers added in Chat 10 (DIS-09 part 3, owner approved 2026-12-06).
+    # isolved Talent Acquisition boards on applicantpro.com and isolvedhire.com.
+    APPLICANTPRO = "applicantpro"
+    CAREERPLUG = "careerplug"
+    # Trakstar Hire boards: one RSS feed a board.
+    TRAKSTAR = "trakstar"
+    APPLICANTSTACK = "applicantstack"
+    FRESHTEAM = "freshteam"
+    TRINETHIRE = "trinethire"
+    POLYMER = "polymer"
     EIGHTFOLD = "eightfold"
     # Eightfold's newer product line, found on Amdocs. Kept as a
     # distinct source type rather than a branch inside EIGHTFOLD

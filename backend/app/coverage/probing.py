@@ -1358,6 +1358,14 @@ _NAMED_BOARD_TYPES = frozenset(
         "pinpoint",
         "jazzhr",
         "recruitee",
+        # Chat 10 (DIS-09 part 3).
+        "applicantpro",
+        "careerplug",
+        "trakstar",
+        "applicantstack",
+        "freshteam",
+        "trinethire",
+        "polymer",
     }
 )
 
@@ -1452,6 +1460,14 @@ def board_jobs(
         site = site_for(host)
         markup = (fetch_text or _fetch_text)(site.sitemap) or ""
         return [{"id": item.external_id, "title": item.title, "url": item.url} for item in parse_sitemap(markup, site)]
+
+    if ref.source_type in ("applicantpro", "careerplug", "trakstar", "applicantstack", "freshteam", "trinethire",
+                           "polymer"):
+        # Chat 10 readers: each reads its board page (Trakstar its feed) as text.
+        import importlib
+
+        rows = importlib.import_module(f"backend.app.adapters.{ref.source_type}").board_rows
+        return rows(fetch_text or _fetch_text, ref.token)
 
     if ref.source_type == "recruitee":
         from backend.app.adapters.recruitee import board_rows as recruitee_rows
@@ -2649,3 +2665,97 @@ def find_board_via_careers_page(
             return None
 
     return None
+
+
+# An employer's own careers site, with no hiring platform ACE knows
+# (DIS-19, owner approved 2026-12-06). Many large employers post every job
+# on their own site, list them in a sitemap their robots.txt names and
+# describe each with a schema.org JobPosting: Google builds its job search
+# from exactly that. Only a site already identified as this employer's is
+# tried, its careers subdomains first, and only within its robots rules.
+OWN_SITE_HOSTS = 3
+
+OWN_SITE_POSTINGS = 2
+
+_CAREERS_SUBDOMAIN = r"(?:careers?|jobs|join|work|apply)"
+
+
+def own_careers_hosts(host: str, pages: list[str]) -> list[str]:
+    """The careers hosts an identified site's pages link on its own domain, then the site itself."""
+
+    base = host.lower().removeprefix("www.")
+    pattern = re.compile(
+        rf"""https?://({_CAREERS_SUBDOMAIN}\.{re.escape(base)})(?=[/"'?#:]|$)""",
+        re.IGNORECASE,
+    )
+    found = [match.lower() for page in pages for match in pattern.findall(page or "")]
+    return list(dict.fromkeys([*found, host.lower()]))
+
+
+def _text_client(fetch_text):
+    """An httpx client whose every request is one page through the probe's own fetcher."""
+
+    import httpx
+
+    def answer(request):
+        text = fetch_text(str(request.url))
+        return httpx.Response(200, text=text) if text else httpx.Response(404, text="")
+
+    return httpx.Client(transport=httpx.MockTransport(answer))
+
+
+def find_own_site_board(
+    company: str,
+    hosts: list[str],
+    *,
+    fetch_text=_fetch_text,
+    fetch_robots=_fetch_robots,
+) -> tuple["BoardCandidate | None", str]:
+    """An own careers site that lists this employer's postings, or None and why not, in plain words."""
+
+    import httpx
+
+    from backend.app.adapters.sitemap_jobs import _read_listing, parse_posting_page, site_for
+    from backend.app.coverage.identity import same_employer
+
+    reasons: list[str] = []
+    for host in list(dict.fromkeys(hosts))[:OWN_SITE_HOSTS]:
+        rules = fetch_robots(host)
+        if not robots_allows(rules, f"https://{host}/sitemap.xml"):
+            reasons.append(f"{host} does not allow ACE to read its sitemap")
+            continue
+        site = site_for(host)
+        try:
+            with _text_client(fetch_text) as http:
+                listed, site = _read_listing(http, site, host)
+        except (httpx.HTTPError, ValueError):
+            listed = []
+        if not listed:
+            reasons.append(f"{host} lists no job pages in a sitemap")
+            continue
+        named: list[str] = []
+        for entry in listed[:OWN_SITE_POSTINGS]:
+            if not robots_allows(rules, entry.url):
+                continue
+            posting = parse_posting_page(fetch_text(entry.url + site.page_query) or "") or {}
+            organization = posting.get("hiringOrganization")
+            organization = organization[0] if isinstance(organization, list) and organization else organization
+            name = organization.get("name") if isinstance(organization, dict) else organization
+            if isinstance(name, str) and name.strip():
+                named.append(" ".join(name.split()))
+        if not named:
+            reasons.append(f"{host}'s job pages carry no job data naming an employer")
+            continue
+        if not any(same_employer(company, name) for name in named):
+            reasons.append(f"{host}'s job pages name {named[0]}, not {company}")
+            continue
+        evidence = f"Its own careers site {host} lists {len(listed)} job pages that name {named[0]}"
+        return BoardCandidate(
+            company=company,
+            source_type="jobposting_sitemap",
+            source_account=host,
+            job_count=len(listed),
+            evidence=evidence,
+            source_host=host,
+        ), ""
+    return None, "; ".join(reasons)

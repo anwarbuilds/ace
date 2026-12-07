@@ -19,6 +19,20 @@ import time
 
 LOGGER = logging.getLogger("ace.scheduler.holds")
 
+# A bot check stops the platform for a day; each further bot check in a row
+# (no plain answer between them) doubles the stop, up to a week (owner,
+# 2026-12-04: Workday challenged ACE at each daily retry from December 1).
+# The platform's first plain answer starts over at a day.
+BOT_CHECK_FIRST_SECONDS = 24 * 60 * 60
+BOT_CHECK_CAP_SECONDS = 7 * 24 * 60 * 60
+
+
+def bot_check_stop_seconds(checks_in_row: int) -> int:
+    """The stop after the n-th bot check in a row: 1, 2, 4, then 7 days."""
+
+    n = max(1, int(checks_in_row))
+    return min(BOT_CHECK_FIRST_SECONDS * 2 ** min(n - 1, 16), BOT_CHECK_CAP_SECONDS)
+
 
 class PlatformHeld(RuntimeError):
     """A read was not made because its platform is paused after refusals."""
@@ -38,8 +52,11 @@ class PlatformHold:
         # A lasting hold (a bot check's day) is written down where a restart
         # finds it (the scheduler: the database); before 2026-12-02 every
         # release restart lifted it within minutes of a challenge.
-        self._record: Callable[[datetime], None] | None = None
+        self._record: Callable[[datetime, int], None] | None = None
         self._lasting_until: datetime | None = None
+        # Bot checks in a row with no plain answer between them, kept with
+        # the stop where a restart finds it.
+        self._checks_in_row = 0
 
     def hold(
         self,
@@ -58,9 +75,60 @@ class PlatformHold:
             self._until = 0.0
             self._lasting_until = None
 
+    def checks_in_row(self) -> int:
+        with self._lock:
+            return self._checks_in_row
+
+    def resume_checks_in_row(self, count: int) -> None:
+        """The count of bot checks in a row read back at start."""
+
+        with self._lock:
+            self._checks_in_row = max(0, int(count))
+
+    def stop_after_bot_check(self, *, now: datetime | None = None) -> int:
+        """Count a bot check, hold for its doubled stop and write it down; return the seconds.
+
+        A bot check answering a request sent before the stop began (several
+        go out at once) is the same refusal: it neither counts again nor
+        lengthens the stop.
+        """
+
+        with self._lock:
+            in_force = self._lasting_until is not None and self._clock() < self._until
+            if not in_force:
+                self._checks_in_row += 1
+            count = max(1, self._checks_in_row)
+        seconds = bot_check_stop_seconds(count)
+        if in_force:
+            return seconds
+        self.hold_lasting(seconds, now=now)
+        return seconds
+
+    def answered(self) -> None:
+        """A plain answer from the platform: the next bot check stops it for a day again.
+
+        Only an answer to a request sent outside a stop counts: requests
+        already sent when a bot check arrives answer after it (2026-12-03 and
+        12-04, about ten seconds later), and must not undo the count.
+        """
+
+        with self._lock:
+            if self._checks_in_row == 0 or self._clock() < self._until:
+                return
+            self._checks_in_row = 0
+            record = self._record
+            until = self._lasting_until
+        LOGGER.info("platform_answered_again checks_in_row_reset=1")
+        if record is None:
+            return
+        try:
+            record(until or datetime.now(timezone.utc), 0)
+        except Exception:  # The count resets in memory either way.
+            LOGGER.warning("platform_hold_not_recorded", exc_info=True)
+
     def keep_lasting_with(
         self,
-        record: Callable[[datetime], None] | None,
+        record: Callable[[datetime, int], None] | None,
     ) -> None:
         """Where a lasting hold's end is written down, so a restart keeps it."""
 
@@ -98,7 +166,7 @@ class PlatformHold:
         if until is None or self._record is None:
             return False
         try:
-            self._record(until)
+            self._record(until, self.checks_in_row())
         except Exception:  # A hold must stand even when it cannot be written down.
             LOGGER.warning("platform_hold_not_recorded", exc_info=True)
             return False

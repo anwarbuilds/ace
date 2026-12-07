@@ -293,6 +293,34 @@ def read_board_evidence(source_type: str, account: str, *, source_host=None, fet
                 named.append(html.unescape(found.group(1)).strip())
         return BoardEvidence(employers=tuple(dict.fromkeys((*named, *posting_employers(jobs)))),
                              basis="The employer its postings' own JobPosting names.", unavailable=not named)
+    if source_type in ("applicantpro", "careerplug", "trakstar", "applicantstack", "trinethire", "polymer"):
+        # Chat 10 readers: the board page (Trakstar: its feed) names its company.
+        import importlib
+
+        module = importlib.import_module(f"backend.app.adapters.{source_type}")
+        page_url = module.feed_url(account) if source_type == "trakstar" else module.board_url(account)
+        try:
+            owner = module.board_name((fetch_text or _fetch_text)(page_url) or "")
+        except ValueError:
+            owner = None
+        return BoardEvidence(owner=owner, employers=posting_employers(jobs),
+                             basis="The board page's own company name.", unavailable=owner is None)
+    if source_type == "freshteam":
+        # The jobs page names no company; the first posting's own JobPosting names its employer.
+        from backend.app.adapters.freshteam import board_url as freshteam_board, listed as freshteam_listed
+        from backend.app.adapters.posting_pages import employer_of
+
+        named = []
+        try:
+            rows = freshteam_listed(account, (fetch_text or _fetch_text)(freshteam_board(account)) or "")
+        except ValueError:
+            rows = []
+        for row in rows[:1]:
+            name = employer_of((fetch_text or _fetch_text)(row["url"]) or "")
+            if name:
+                named.append(name)
+        return BoardEvidence(employers=tuple(dict.fromkeys((*named, *posting_employers(jobs)))),
+                             basis="The employer its postings' own JobPosting names.", unavailable=not named)
     if source_type == "recruitee":
         # Every offer names its company; the most common name is the site's.
         from backend.app.adapters.recruitee import company_of, list_url as recruitee_list
