@@ -19,16 +19,17 @@ import time
 
 LOGGER = logging.getLogger("ace.scheduler.holds")
 
-# A bot check stops the platform for a day; each further bot check in a row
-# (no plain answer between them) doubles the stop, up to a week (owner,
-# 2026-12-04: Workday challenged ACE at each daily retry from December 1).
-# The platform's first plain answer starts over at a day.
+# A bot check stops the platform for a day, and ACE asks again after each
+# day however many checks came in a row (owner, 2026-12-07: "keep asking
+# Workday ... our running priority until it is solved"). From 2026-12-04 to
+# 2026-12-07 each check in a row doubled the stop up to a week; the count is
+# still kept and logged. Never sooner than a day: a bot check is never retried.
 BOT_CHECK_FIRST_SECONDS = 24 * 60 * 60
-BOT_CHECK_CAP_SECONDS = 7 * 24 * 60 * 60
+BOT_CHECK_CAP_SECONDS = 24 * 60 * 60
 
 
 def bot_check_stop_seconds(checks_in_row: int) -> int:
-    """The stop after the n-th bot check in a row: 1, 2, 4, then 7 days."""
+    """The stop after the n-th bot check in a row: a day, every time."""
 
     n = max(1, int(checks_in_row))
     return min(BOT_CHECK_FIRST_SECONDS * 2 ** min(n - 1, 16), BOT_CHECK_CAP_SECONDS)

@@ -2434,6 +2434,7 @@ def create_app() -> FastAPI:
     from backend.app.api.routers import (
         analytics,
         auth,
+        bot,
         companies,
         coverage as coverage_routes,
         dashboard,
@@ -2447,6 +2448,7 @@ def create_app() -> FastAPI:
     for module in (
         analytics,
         auth,
+        bot,
         companies,
         coverage_routes,
         dashboard,

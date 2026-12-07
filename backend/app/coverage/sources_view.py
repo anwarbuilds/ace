@@ -38,6 +38,7 @@ _SITE_LABELS = {
     "smartrecruiters": "SmartRecruiters",
     "workable": "Workable",
     "workable_feed": "Workable job file",
+    "freehire": "FreeHire Workday copies",
     "successfactors": "SuccessFactors",
     "bamboohr": "BambooHR",
     "icims": "iCIMS",
