@@ -20,6 +20,12 @@ export default function BotPage() {
         It reads only public pages and public job lists. It never signs in, never applies and never sends a form.
       </p>
       <p>
+        <strong>What it does with what it reads.</strong> It keeps a private copy of each posting (title, place, dates and description) only to check whether the role
+        fits its one user and to show it to them, always with a link back to the employer&rsquo;s own posting, where
+        they read it and apply. It never republishes, shares or sells postings, never makes them public or searchable
+        by others, and never uses them to train AI models. It decides with fixed rules; no AI model reads the postings.
+      </p>
+      <p>
         It follows robots.txt and reads each board a few times an hour at most, at one steady pace. A 401, 403, 405
         or 429 answer or a bot check makes it stop and wait. It never retries a bot check and never uses proxies,
         other addresses or a browser disguise.

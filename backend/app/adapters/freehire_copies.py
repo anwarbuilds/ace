@@ -12,7 +12,7 @@ aggregator whose documented public API ACE already asks weekly for leads
 from its own address (Workday is not among the providers it reaches through a
 proxy or a disguise, ``discovery.freehire.BYPASSED``).
 
-Every two hours ACE asks that API for US full-time postings on Workday in the
+Every hour ACE asks that API for US full-time postings on Workday in the
 software, ML and data categories opened within the last fourteen days, a few
 pages at about one request a second, after checking FreeHire's robots rules.
 From each posting it builds the employer's own Workday link from FreeHire's
