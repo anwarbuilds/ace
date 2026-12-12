@@ -670,6 +670,12 @@ class LeverSourceFetcher:
 # Each Workday board is read in full this often; quick reads in between.
 WORKDAY_FULL_READ_EVERY = timedelta(hours=24)
 
+# After a stop Workday answers only a few requests before its next bot check
+# (0 to 7 a day, 2026-12-06 to 12-11), and a full read by the job API spends
+# several on one board. Until Workday has answered this long after a stop,
+# each board is read by its sitemap, one request, and its full read waits.
+WORKDAY_FULL_AFTER_STOP = timedelta(hours=1)
+
 # One steady speed limit for every Workday request (adapters/workday.WorkdayPace).
 from backend.app.adapters.workday import PACE as WORKDAY_PACE  # noqa: E402
 from backend.app.adapters.workday import PAGE_PACE as WORKDAY_PAGE_PACE  # noqa: E402
@@ -768,6 +774,12 @@ class WorkdaySourceFetcher:
                 moment,
             )
             full = moment - last_full >= WORKDAY_FULL_READ_EVERY
+            if (
+                full
+                and self._hold is not None
+                and self._hold.free_for() < WORKDAY_FULL_AFTER_STOP.total_seconds()
+            ):
+                full = False
             if full:
                 self._last_full[source.identity] = moment
             known["quick"] = not full

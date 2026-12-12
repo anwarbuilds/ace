@@ -38,6 +38,7 @@ to the existing scheduling service.
 """
 
 import logging
+import math
 from collections.abc import (
     Callable,
     Mapping,
@@ -234,6 +235,14 @@ PRIORITY_LANES = frozenset(
 )
 PRIORITY_INTERVAL_SECONDS = 15 * 60
 NO_STARVING_SECONDS = 6 * 60 * 60
+
+# A turn its platform's stop holds back waits for the stop's end, not its own
+# interval, and the boards come back together. Then the ones worth most go
+# first, and among them the one longest without a good read, so each day's
+# few answers reach different boards. Before 2026-12-11 a held board waited
+# its own interval: about 2,950 held turns an hour, and at the stop's end the
+# next boards in line (mostly names starting with A) took Workday's few
+# answers; one in six went to a board with a matching role (owner, 2026-12-11).
 
 
 def _lane_of(
@@ -1626,21 +1635,51 @@ class SchedulerRuntime:
             elif identity not in within:
                 continue
 
-            later = (
+            priority_lane = (
                 _lane_of(
                     source.source_type
                 )
                 in PRIORITY_LANES
+            )
+
+            later = (
+                priority_lane
                 and source.poll_interval_seconds
                 > PRIORITY_INTERVAL_SECONDS
                 and now - due_at
                 < NO_STARVING_SECONDS
             )
 
+            # Back from its platform's stop: longest without a good read
+            # first. Otherwise the one due longest first.
+            if (
+                priority_lane
+                and identity
+                in self._held_last
+            ):
+                last_good = self._last_good.get(
+                    identity
+                )
+
+                line = (
+                    0,
+                    (
+                        -math.inf
+                        if last_good is None
+                        else last_good.timestamp()
+                    ),
+                )
+
+            else:
+                line = (
+                    1,
+                    due_at,
+                )
+
             due.append(
                 (
                     later,
-                    due_at,
+                    line,
                     order,
                     source,
                 )
@@ -1656,7 +1695,7 @@ class SchedulerRuntime:
 
         return [
             source
-            for _later, _due_at, _order, source in due
+            for _later, _line, _order, source in due
         ]
 
     def _lane_counts(
@@ -1855,6 +1894,11 @@ class SchedulerRuntime:
             source.poll_interval_seconds
         )
 
+        # A held turn's next turn: its platform's stop's end, the same moment
+        # for every board the stop held (whole seconds), so they come back
+        # together and take turns by worth (_due_sources).
+        resume_at: float | None = None
+
         succeeded = False
 
         new_failure = False
@@ -1947,6 +1991,29 @@ class SchedulerRuntime:
                 failed_wall = self._wall_clock()
 
                 held = _held(exc)
+
+                if held:
+                    hold = self._holds.get(
+                        _lane_of(
+                            source.source_type
+                        )
+                    )
+
+                    remaining = (
+                        0.0
+                        if hold is None
+                        else hold.remaining()
+                    )
+
+                    if remaining > 0:
+                        resume_at = float(
+                            math.ceil(
+                                self._clock()
+                                + remaining
+                            )
+                        )
+
+                        delay = remaining
 
                 with self._due_lock:
                     failing_since = self._failing_since.setdefault(
@@ -2043,6 +2110,25 @@ class SchedulerRuntime:
                         refused_with,
                         refusals,
                         duration_seconds,
+                        delay,
+                    )
+
+                    return
+
+                if held:
+                    # No request was made, so no traceback: one line. Before
+                    # 2026-12-11 each held turn logged one, 13 MB an hour.
+                    self._logger.info(
+                        (
+                            "source_poll_held "
+                            "source_type=%s "
+                            "source_account=%s "
+                            "company=%r "
+                            "next_poll_seconds=%d"
+                        ),
+                        source.source_type.value,
+                        source.source_account,
+                        source.company_name,
                         delay,
                     )
 
@@ -2195,7 +2281,9 @@ class SchedulerRuntime:
                     self._next_due_at[
                         source.identity
                     ] = (
-                        self._clock()
+                        resume_at
+                        if resume_at is not None
+                        else self._clock()
                         + delay
                     )
 
