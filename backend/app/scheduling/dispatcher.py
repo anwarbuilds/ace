@@ -2746,10 +2746,12 @@ def _held_nlx_postings(
 ) -> set[str]:
     """The NLx copies whose posting ACE already holds open.
 
-    The same company, and the same requisition (a stored requisition, an
-    identifier, or a Workday path ending in it) or the same title, from
-    any reader but NLx itself. Read once per poll, in a short session of
-    its own.
+    The same company and the same requisition (a stored requisition, an
+    identifier, or a Workday path ending in it), from any reader but NLx
+    itself; only a posting NLx gives no requisition for is matched by its
+    title, since an employer posts many roles under one title (Capital
+    One's "Full-stack Engineer 4"). Read once per poll, in a short session
+    of its own.
     """
 
     from collections import defaultdict
@@ -2813,7 +2815,7 @@ def _held_nlx_postings(
         for other, requisitions, other_title in held_by_name.get(company, ()):
             if not same_company(company, other):
                 continue
-            if (wanted and wanted in requisitions) or (title and title_key(title) == other_title):
+            if (wanted in requisitions) if wanted else (bool(title) and title_key(title) == other_title):
                 held.add(key)
                 break
 

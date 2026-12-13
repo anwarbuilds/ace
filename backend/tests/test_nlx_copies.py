@@ -346,7 +346,7 @@ def board(session: Session, source_type: str, account: str, company: str, *, rea
         session.add(SourceState(source=source_type, source_account=account, last_success_at=read_at))
 
 
-def test_ace_knows_which_nlx_postings_it_holds_by_company_and_requisition_or_title(sessions) -> None:
+def test_ace_knows_which_nlx_postings_it_holds_by_requisition_and_by_title_only_without_one(sessions) -> None:
     with sessions() as session:
         stored(session, "workday", "contoso/External", "/job/Plano-TX/Software-Engineer_R1")
         stored(session, "workday", "contoso/External", "/job/Plano-TX/Software-Engineer_R2", active=False)
@@ -360,7 +360,9 @@ def test_ace_knows_which_nlx_postings_it_holds_by_company_and_requisition_or_tit
         "a": ("Contoso", "R1", "Software Engineer I"),
         "b": ("Contoso", "R2", "Software Engineer II"),
         "c": ("Fabrikam", "4001", "Software Engineer"),
-        "d": ("Northwind", "N8", "Software Engineer, Platform"),
+        "d": ("Northwind", "", "Software Engineer, Platform"),
+        "h": ("Northwind", "N8", "Software Engineer, Platform"),
+        "i": ("Contoso", "R9", "Software Engineer"),
         "e": ("Tailspin", "Z1", "Software Engineer"),
         "f": ("Litware", "lw-7", "Data Engineer"),
         "g": ("Contoso Bank", "R1", "Software Engineer"),

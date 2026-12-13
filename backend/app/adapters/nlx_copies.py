@@ -25,8 +25,8 @@ A posting is kept as a copy only when:
 * it is in the United States and its title could pass the gate,
 * ACE does not read that employer's own board now (an enabled board of the
   same company read within six hours, the rule FreeHire's copies use), and
-* ACE does not already hold it open (the same company, and the same
-  requisition or the same title).
+* ACE does not already hold it open (the same company and the same
+  requisition, or the same title when NLx gives no requisition).
 
 One role listed in several places is one copy, its places joined. The copy's
 link is NLx's job page (``https://usnlx.com/<guid>/job/``), which sends the
