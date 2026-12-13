@@ -109,9 +109,14 @@ PAUSE_SECONDS = 1.0
 
 TIMEOUT_SECONDS = 40.0
 
-# One more try after a timeout: on 2026-12-13 one newest-first request timed
-# out and the same request answered in half a second three seconds later.
-RETRY_AFTER_TIMEOUT_SECONDS = 5.0
+# A slow search is asked again, at most twice: on 2026-12-13 one newest-first
+# request timed out and the same request answered in half a second three
+# seconds later, and ACE's first read from the server got a 504 from NLx's
+# gateway after ten seconds. A server error is NLx's own trouble, not a
+# refusal; a refusal is never asked again.
+RETRY_PAUSES = (5.0, 15.0)
+
+RETRY_STATUSES = frozenset({500, 502, 503, 504})
 
 REFUSALS = frozenset({401, 403, 405, 429})
 
@@ -133,6 +138,7 @@ class NlxRefused(RuntimeError):
 @dataclass(slots=True)
 class CopyStats:
     requests: int = 0
+    retries: int = 0
     pages: int = 0
     postings: int = 0
     abroad: int = 0
@@ -271,13 +277,19 @@ def fetch_nlx_copies(
     def ask(page: int) -> httpx.Response:
         url = API + "?" + urlencode({"q": QUERY, "location": LOCATION, "sort": "date", "page": str(page)})
         headers = {"User-Agent": USER_AGENT, "Accept": "application/json", "X-Origin": SITE}
-        try:
+        for wait in (*RETRY_PAUSES, None):
             stats.requests += 1
-            return http.get(url, headers=headers)
-        except httpx.TimeoutException:
-            pause(RETRY_AFTER_TIMEOUT_SECONDS)
-            stats.requests += 1
-            return http.get(url, headers=headers)
+            try:
+                response = http.get(url, headers=headers)
+            except httpx.TimeoutException:
+                if wait is None:
+                    raise
+            else:
+                if response.status_code not in RETRY_STATUSES or wait is None:
+                    return response
+            stats.retries += 1
+            pause(wait)
+        raise AssertionError("unreachable")
 
     try:
         first = API + "?" + urlencode({"q": QUERY})

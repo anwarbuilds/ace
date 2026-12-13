@@ -2466,7 +2466,7 @@ class NlxCopiesSourceFetcher:
             self._last_full = moment
 
         _NLX_COPIES_LOG.info(
-            "nlx_copies_read full=%d requests=%d pages=%d postings=%d abroad=%d unlinked=%d could_pass=%d read_directly=%d held=%d copies=%d complete=%d oldest_day=%s",
+            "nlx_copies_read full=%d requests=%d pages=%d postings=%d abroad=%d unlinked=%d could_pass=%d read_directly=%d held=%d copies=%d complete=%d oldest_day=%s retries=%d",
             int(full),
             stats.requests,
             stats.pages,
@@ -2479,6 +2479,7 @@ class NlxCopiesSourceFetcher:
             stats.copies,
             int(stats.complete),
             stats.oldest_day or "-",
+            stats.retries,
         )
 
         # An hour with nothing new to keep is not a failure: ACE stores an

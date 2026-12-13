@@ -54,8 +54,10 @@ def item(title: str, *, company: str = "Contoso", day: str = "2026-12-13", reqid
 
 def transport(pages: list[list[dict]], *, robots: tuple[int, str] = (404, '{"errors":"not found"}'),
               seen: list[httpx.Request] | None = None, answer: httpx.Response | None = None,
-              sort: str = "date", echo_page: bool = True, timeouts: int = 0) -> httpx.MockTransport:
+              sort: str = "date", echo_page: bool = True, timeouts: int = 0,
+              server_errors: list[int] | None = None) -> httpx.MockTransport:
     left = {"timeouts": timeouts}
+    errors = list(server_errors or [])
 
     def handle(request: httpx.Request) -> httpx.Response:
         if seen is not None:
@@ -65,6 +67,8 @@ def transport(pages: list[list[dict]], *, robots: tuple[int, str] = (404, '{"err
         if left["timeouts"]:
             left["timeouts"] -= 1
             raise httpx.ReadTimeout("slow", request=request)
+        if errors:
+            return httpx.Response(errors.pop(0), text="<html>Gateway Time-out</html>")
         if answer is not None:
             return answer
         page = int(parse_qs(urlsplit(str(request.url)).query)["page"][0])
@@ -90,7 +94,8 @@ def software_only(title: str, company: str) -> bool:
 def read(pages, *, full=False, now=NOW, **kwargs):
     client = kwargs.pop("client", None) or httpx.Client(transport=transport(pages, **kwargs.pop("transport", {})))
     kwargs.setdefault("could_pass", software_only)
-    return fetch_nlx_copies(full=full, now=now, client=client, pause=lambda seconds: None, **kwargs)
+    kwargs.setdefault("pause", lambda seconds: None)
+    return fetch_nlx_copies(full=full, now=now, client=client, **kwargs)
 
 
 def test_the_link_is_nlxs_own_job_page_and_never_a_platform_board() -> None:
@@ -248,12 +253,31 @@ def test_an_answer_out_of_order_or_on_the_wrong_page_stops_the_read() -> None:
              transport={"echo_page": False})
 
 
-def test_one_slow_answer_is_asked_once_more_and_two_stop_the_read() -> None:
-    copies, stats = read([[item("Software Engineer")]], transport={"timeouts": 1})
-    assert len(copies) == 1 and stats.requests == 2
+def test_a_slow_answer_is_asked_again_at_most_twice() -> None:
+    waits: list[float] = []
+    copies, stats = read([[item("Software Engineer")]], transport={"timeouts": 2}, pause=waits.append)
+    assert len(copies) == 1 and stats.requests == 3 and stats.retries == 2 and waits == [5.0, 15.0]
 
     with pytest.raises(httpx.TimeoutException):
-        read([[item("Software Engineer")]], transport={"timeouts": 2})
+        read([[item("Software Engineer")]], transport={"timeouts": 3})
+
+
+def test_a_gateway_error_is_asked_again_and_three_stop_the_read() -> None:
+    copies, stats = read([[item("Software Engineer")]], transport={"server_errors": [504]})
+    assert len(copies) == 1 and stats.requests == 2 and stats.retries == 1
+
+    copies, stats = read([[item("Software Engineer")]], transport={"server_errors": [502, 503]})
+    assert len(copies) == 1 and stats.requests == 3
+
+    with pytest.raises(httpx.HTTPStatusError):
+        read([[item("Software Engineer")]], transport={"server_errors": [504, 504, 504]})
+
+
+def test_a_refusal_is_never_asked_again() -> None:
+    seen: list[httpx.Request] = []
+    with pytest.raises(httpx.HTTPStatusError):
+        read([[item("Software Engineer")]], transport={"answer": httpx.Response(429), "seen": seen})
+    assert len(seen) == 2  # robots, then the one search
 
 
 def test_the_dispatcher_reads_whole_once_a_day_and_never_counts_nlx_as_coverage() -> None:
