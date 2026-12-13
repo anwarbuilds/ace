@@ -131,6 +131,11 @@ from backend.app.adapters.freehire_copies import (
     SOURCE as FREEHIRE_SOURCE,
     fetch_freehire_copies,
 )
+from backend.app.adapters.nlx_copies import (
+    SOURCE as NLX_SOURCE,
+    company_keys as nlx_company_keys,
+    fetch_nlx_copies,
+)
 from backend.app.adapters.workable_feed import (
     SOURCE as WORKABLE_FEED_SOURCE,
     fetch_workable_feed_jobs,
@@ -2375,6 +2380,126 @@ _FREEHIRE_COPIES_LOG = logging.getLogger(
 )
 
 
+# NLx is read whole (three days back, closing what it lacks) once a day; the
+# hourly reads in between take today's postings and close nothing.
+NLX_FULL_READ_EVERY = timedelta(
+    hours=24,
+)
+
+
+class NlxCopiesSourceFetcher:
+    """Dispatch adapter for NLx's newest software postings (owner, 2026-12-12).
+
+    Copies are pointers like FreeHire's: kept only for a US posting whose
+    title could pass, of an employer whose own board ACE does not read now,
+    that ACE does not already hold open. Linked through NLx's job page,
+    never handed to the employer-page check, never counted as coverage.
+    """
+
+    def __init__(
+        self,
+        *,
+        fetcher: Callable[..., tuple] = fetch_nlx_copies,
+        clock: Clock = utc_now,
+        could_pass: (
+            Callable[[str, str], bool] | None
+        ) = None,
+        read_directly_factory: (
+            Callable[[], Callable[[str], bool]] | None
+        ) = None,
+        held: (
+            Callable[[dict[str, tuple[str, str, str]]], set[str]] | None
+        ) = None,
+        names_factory: (
+            Callable[[], Callable[[str], str | None]] | None
+        ) = None,
+    ) -> None:
+        self._fetcher = fetcher
+        self._clock = clock
+        self._could_pass = could_pass
+        self._read_directly_factory = read_directly_factory
+        self._held = held
+        self._names_factory = names_factory
+        # The last whole read in this process: the first read after a
+        # start is whole.
+        self._last_full: datetime | None = None
+
+    def __call__(
+        self,
+        source: SourceDefinition,
+    ) -> FetchedSourceSnapshot:
+        """Read NLx's newest postings once."""
+
+        if source.source_type != SourceType.NLX:
+            raise ValueError(
+                "NlxCopiesSourceFetcher requires an NLX SourceDefinition."
+            )
+
+        moment = self._clock()
+        full = (
+            self._last_full is None
+            or moment - self._last_full >= NLX_FULL_READ_EVERY
+        )
+
+        jobs, stats = self._fetcher(
+            could_pass=(
+                self._could_pass
+                if self._could_pass is not None
+                else _copy_title_could_pass(NLX_SOURCE)
+            ),
+            full=full,
+            now=moment,
+            read_directly=(
+                self._read_directly_factory()
+                if self._read_directly_factory is not None
+                else None
+            ),
+            held=self._held,
+            ace_name=(
+                self._names_factory()
+                if self._names_factory is not None
+                else None
+            ),
+        )
+
+        if full and stats.complete:
+            self._last_full = moment
+
+        _NLX_COPIES_LOG.info(
+            "nlx_copies_read full=%d requests=%d pages=%d postings=%d abroad=%d unlinked=%d could_pass=%d read_directly=%d held=%d copies=%d complete=%d oldest_day=%s",
+            int(full),
+            stats.requests,
+            stats.pages,
+            stats.postings,
+            stats.abroad,
+            stats.unlinked,
+            stats.could_pass,
+            stats.read_directly,
+            stats.held,
+            stats.copies,
+            int(stats.complete),
+            stats.oldest_day or "-",
+        )
+
+        # An hour with nothing new to keep is not a failure: ACE stores an
+        # empty read as "unchanged" rather than refusing it, and closes
+        # nothing.
+        return FetchedSourceSnapshot(
+            source_definition=source,
+            detected_at=moment,
+            jobs=tuple(
+                jobs
+            ),
+            complete=stats.complete,
+            unchanged=not jobs,
+        )
+
+
+_NLX_COPIES_LOG = logging.getLogger(
+    "ace.scheduler.nlx_copies"
+)
+
+
 def _copy_title_could_pass(
     source: str,
 ) -> Callable[[str, str], bool]:
@@ -2511,6 +2636,188 @@ def _held_workday_requisitions(
         for key, (board, requisitions) in candidates.items()
         if requisitions & open_requisitions[board.lower()]
     }
+
+
+def _employer_boards(
+    *,
+    since: datetime | None = None,
+) -> list[tuple[str, str]]:
+    """(company name, source type) of each enabled employer board.
+
+    Read within ``since`` when it is given. Lists that copy many employers
+    are left out. Read in a short session of its own.
+    """
+
+    from sqlalchemy import and_, select
+
+    from backend.app.coverage.companies import (
+        MULTI_EMPLOYER_SOURCES,
+    )
+    from backend.app.db.models import (
+        JobSourceRecord,
+        SourceState,
+    )
+    from backend.app.db.session import (
+        SessionLocal,
+    )
+
+    copies = sorted(MULTI_EMPLOYER_SOURCES | {NLX_SOURCE})
+
+    with SessionLocal() as session:
+        return [
+            (name, source_type)
+            for name, source_type, read_at in session.execute(
+                select(
+                    JobSourceRecord.company_name,
+                    JobSourceRecord.source_type,
+                    SourceState.last_success_at,
+                )
+                .outerjoin(
+                    SourceState,
+                    and_(
+                        SourceState.source == JobSourceRecord.source_type,
+                        SourceState.source_account == JobSourceRecord.source_account,
+                    ),
+                )
+                .where(
+                    JobSourceRecord.enabled.is_(True),
+                    JobSourceRecord.source_type.notin_(copies),
+                )
+                .order_by(JobSourceRecord.id)
+            ).all()
+            if name
+            and (
+                since is None
+                or (read_at is not None and _aware(read_at) >= since)
+            )
+        ]
+
+
+def _nlx_read_directly(
+    *,
+    now: Callable[[], datetime] = utc_now,
+) -> Callable[[str], bool]:
+    """Whether ACE reads an NLx employer's own board now, by company name.
+
+    An enabled board of the same company read within
+    ``READ_DIRECTLY_WITHIN``, the rule FreeHire's copies use: a Workday
+    board in a Workday stop is not read, so its employer's copies stay.
+    """
+
+    keys: set[str] = set()
+
+    for name, _source_type in _employer_boards(
+        since=now() - READ_DIRECTLY_WITHIN,
+    ):
+        keys |= nlx_company_keys(name)
+
+    def read_directly(
+        company: str,
+    ) -> bool:
+        return bool(
+            nlx_company_keys(company) & keys
+        )
+
+    return read_directly
+
+
+def _nlx_ace_names() -> Callable[[str], str | None]:
+    """ACE's own name for a company it has an enabled board for, else None."""
+
+    by_key: dict[str, str] = {}
+
+    for name, _source_type in _employer_boards():
+        for key in nlx_company_keys(name):
+            by_key.setdefault(key, name)
+
+    def ace_name(
+        company: str,
+    ) -> str | None:
+        for key in sorted(nlx_company_keys(company), key=len, reverse=True):
+            if key in by_key:
+                return by_key[key]
+        return None
+
+    return ace_name
+
+
+def _held_nlx_postings(
+    candidates: dict[str, tuple[str, str, str]],
+) -> set[str]:
+    """The NLx copies whose posting ACE already holds open.
+
+    The same company, and the same requisition (a stored requisition, an
+    identifier, or a Workday path ending in it) or the same title, from
+    any reader but NLx itself. Read once per poll, in a short session of
+    its own.
+    """
+
+    from collections import defaultdict
+
+    from sqlalchemy import select
+
+    from backend.app.adapters.nlx_copies import (
+        same_company,
+    )
+    from backend.app.adapters.zapply import (
+        workday_requisitions,
+    )
+    from backend.app.db.models import (
+        JobRecord,
+    )
+    from backend.app.db.session import (
+        SessionLocal,
+    )
+
+    def title_key(
+        title: str,
+    ) -> str:
+        return " ".join(
+            title.lower().split()
+        )
+
+    names = sorted({company for company, _requisition, _title in candidates.values()})
+
+    if not names:
+        return set()
+
+    held_by_name: dict[str, list[tuple[str, set[str], str]]] = defaultdict(list)
+
+    with SessionLocal() as session:
+        for start in range(0, len(names), 500):
+            for company, requisition_id, external_id, title in session.execute(
+                select(
+                    JobRecord.company,
+                    JobRecord.requisition_id,
+                    JobRecord.external_id,
+                    JobRecord.title,
+                ).where(
+                    JobRecord.company.in_(names[start:start + 500]),
+                    JobRecord.is_active.is_(True),
+                    JobRecord.source != NLX_SOURCE,
+                )
+            ).all():
+                requisitions = {
+                    value.strip().lower()
+                    for value in (requisition_id or "", external_id or "")
+                    if value.strip()
+                } | workday_requisitions(external_id or "")
+                held_by_name[company].append(
+                    (company, requisitions, title_key(title or ""))
+                )
+
+    held: set[str] = set()
+
+    for key, (company, requisition, title) in candidates.items():
+        wanted = requisition.strip().lower()
+        for other, requisitions, other_title in held_by_name.get(company, ()):
+            if not same_company(company, other):
+                continue
+            if (wanted and wanted in requisitions) or (title and title_key(title) == other_title):
+                held.add(key)
+                break
+
+    return held
 
 
 def _feed_title_could_pass() -> Callable[[str, str], bool]:
@@ -3374,6 +3681,15 @@ def build_default_source_dispatcher() -> (
                     ),
                     held=_held_workday_requisitions,
                     names=_workday_board_names,
+                )
+            ),
+            SourceType.NLX: (
+                NlxCopiesSourceFetcher(
+                    read_directly_factory=(
+                        _nlx_read_directly
+                    ),
+                    held=_held_nlx_postings,
+                    names_factory=_nlx_ace_names,
                 )
             ),
             SourceType.SIMPLIFY: (

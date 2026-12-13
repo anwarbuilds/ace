@@ -49,6 +49,9 @@ class SourceType(StrEnum):
     # FreeHire's Workday postings, read as copies while ACE cannot read
     # Workday itself or has not registered the board (owner, 2026-12-07).
     FREEHIRE = "freehire"
+    # NLx's newest software postings, read as copies linked through NLx's
+    # job page until ACE finds the employer's own (owner, 2026-12-12).
+    NLX = "nlx"
     # SAP SuccessFactors careers sites (DIS-08): one job feed per company,
     # named by the site's host.
     SUCCESSFACTORS = "successfactors"

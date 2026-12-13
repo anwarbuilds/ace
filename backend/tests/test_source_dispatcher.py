@@ -480,6 +480,7 @@ def test_default_dispatcher_supports_all_implemented_sources() -> None:
                 SourceType.ZAPPLY,
                 SourceType.WORKABLE_FEED,
                 SourceType.FREEHIRE,
+                SourceType.NLX,
                 SourceType.SUCCESSFACTORS,
                 SourceType.BAMBOOHR,
                 SourceType.RIPPLING,
