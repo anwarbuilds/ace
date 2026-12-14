@@ -75,14 +75,17 @@ USER_AGENT = (
 )
 
 # Titles naming the gate's role families. A title search (``title:``) keeps
-# out postings that only mention a software engineer in their description
-# (measured 2026-12-13: 55,202 US postings, about 1,100 a day).
+# out postings that only mention a software engineer in their description.
+# The search includes the approved data families too: the gate cannot
+# judge a Data Scientist or Analytics Engineer the search never returns.
 TITLE_PHRASES = (
     "software engineer", "software developer", "software development engineer",
     "full stack", "fullstack", "machine learning", "ai engineer", "data engineer",
     "backend engineer", "back end engineer", "frontend engineer", "front end engineer",
     "forward deployed", "application developer", "applications engineer", "web developer",
     "platform engineer",
+    "data scientist", "data science", "decision scientist", "applied scientist",
+    "analytics engineer", "etl developer",
 )
 
 QUERY = " OR ".join(f'title:"{phrase}"' for phrase in TITLE_PHRASES)

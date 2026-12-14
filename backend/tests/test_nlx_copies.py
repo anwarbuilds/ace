@@ -6,6 +6,7 @@ Every company, posting, identifier and place here is made up.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import re
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -112,6 +113,33 @@ def test_one_company_written_two_ways_is_one_company_and_a_longer_name_is_not() 
     assert not same_company("Contoso Bank", "Contoso")
     assert not same_company("", "Contoso")
     assert "contoso" in company_keys("Contoso Technology Group, LLC")
+
+
+@pytest.mark.parametrize("title", [
+    "Data Scientist I", "Data Science Associate", "Decision Scientist",
+    "Applied Scientist", "Analytics Engineer", "ETL Developer",
+])
+def test_search_requests_approved_data_roles_before_the_gate_judges_them(title: str) -> None:
+    """A search cannot return a role whose title ACE never asks NLx for."""
+    def search(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        query = parse_qs(urlsplit(str(request.url)).query)["q"][0]
+        phrases = re.findall(r'title:"([^"]+)"', query)
+        matches = any(phrase in title.lower() for phrase in phrases)
+        return httpx.Response(200, json={
+            "jobs": [item(title)] if matches else [],
+            "meta": {"sort": {"active": "date"}},
+            "pagination": {"page": 1, "has_more_pages": False},
+        })
+
+    copies, stats = read(
+        [], client=httpx.Client(transport=httpx.MockTransport(search)),
+        could_pass=dispatcher_module._copy_title_could_pass("nlx"),
+    )
+
+    assert [job.title for job in copies] == [title]
+    assert stats.copies == 1 and stats.complete is False
 
 
 def test_an_hourly_read_keeps_todays_software_roles_and_closes_nothing() -> None:
