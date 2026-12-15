@@ -9,9 +9,11 @@ from threading import BoundedSemaphore, Lock
 import time
 from urllib.parse import urljoin, urlsplit
 
+from backend.app import polite
 from backend.app.coverage.probing import robots_allows
 
-USER_AGENT = "ACE-Company-Logos/1.0"
+# One name for everything ACE reads (the /bot page names it); since 2026-12-15 logos were "ACE-Company-Logos/1.0".
+USER_AGENT = polite.USER_AGENT
 REFUSED = frozenset({401, 403, 405, 429})
 DNS_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="logo-dns")
 DNS_SLOTS = BoundedSemaphore(4)
@@ -110,16 +112,23 @@ def read_https(url: str, limit: int, deadline: float) -> Download:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise LogoUnavailable()
+    headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "identity",
+               "Accept": "text/html,image/*;q=0.9,text/plain;q=0.8"}
+    gate = polite.installed()
+    if gate is not None:
+        # The process's polite gate: robots.txt, Content Signals, one request a second per site, the signature.
+        # Only for a public address, so the gate's own robots read never reaches a private one.
+        resolve_public(parsed.hostname)
+        decision, headers = gate.check_url("GET", url, headers)
+        if not decision.allowed:
+            raise Refused(403 if decision.kind in ("robots", "content-signal") else 429)
     connection = PinnedHTTPSConnection(parsed.hostname, timeout=min(3, remaining),
                                         context=ssl.create_default_context())
     try:
         path = parsed.path or "/"
         if parsed.query:
             path += "?" + parsed.query
-        connection.request("GET", path, headers={
-            "User-Agent": USER_AGENT, "Accept-Encoding": "identity",
-            "Accept": "text/html,image/*;q=0.9,text/plain;q=0.8",
-        })
+        connection.request("GET", path, headers=headers)
         response = connection.getresponse()
         if response.status in REFUSED:
             raise Refused(response.status)

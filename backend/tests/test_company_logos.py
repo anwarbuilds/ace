@@ -553,3 +553,70 @@ def test_rate_limited_host_is_not_retried_for_another_company():
     with pytest.raises(Refused):
         fetch('https://careers.future.example/another-employer',1000,time.monotonic()+10)
     assert calls==['https://careers.future.example/robots.txt',PAGE]
+
+
+def test_logo_reads_pass_the_polite_gate_with_the_one_honest_name(monkeypatch):
+    """Since 2026-12-15 every outgoing request in the API goes through the polite gate, logos included."""
+    from backend.app import polite
+    from backend.app.branding import transport
+
+    asked = []
+
+    class Gate:
+        def check_url(self, method, url, headers):
+            asked.append((method, url, dict(headers)))
+            return polite.Decision(True), {**headers, "signature-agent": '"https://ace.example"'}
+
+    sent = {}
+
+    class Connection:
+        def __init__(self, host, timeout, context):
+            self.sock = None
+
+        def request(self, method, path, headers):
+            sent.update(headers)
+
+        def getresponse(self):
+            class Response:
+                status = 200
+
+                def getheader(self, name, default=None):
+                    return {"Content-Length": "3", "Content-Type": "image/png"}.get(name, default)
+
+                def __init__(self):
+                    self.left = [b"png", b""]
+
+                def read1(self, size):
+                    return self.left.pop(0)
+            return Response()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(transport.polite, "installed", lambda: Gate())
+    monkeypatch.setattr(transport, "resolve_public", lambda host: "203.0.113.7")
+    monkeypatch.setattr(transport, "PinnedHTTPSConnection", Connection)
+    result = transport.read_https(ICON, 1000, time.monotonic() + 5)
+    assert result.data == b"png"
+    assert asked and asked[0][1] == ICON
+    assert sent["User-Agent"] == polite.USER_AGENT == transport.USER_AGENT
+    assert sent["signature-agent"] == '"https://ace.example"'
+
+
+def test_a_logo_the_gate_refuses_is_never_requested(monkeypatch):
+    from backend.app import polite
+    from backend.app.branding import transport
+
+    class Gate:
+        def check_url(self, method, url, headers):
+            return polite.Decision(False, "Robots file disallows /logo.png.", "robots"), headers
+
+    def no_connection(*args, **kwargs):
+        raise AssertionError("A refused logo must not be requested")
+
+    monkeypatch.setattr(transport.polite, "installed", lambda: Gate())
+    monkeypatch.setattr(transport, "resolve_public", lambda host: "203.0.113.7")
+    monkeypatch.setattr(transport, "PinnedHTTPSConnection", no_connection)
+    with pytest.raises(Refused) as refused:
+        transport.read_https(ICON, 1000, time.monotonic() + 5)
+    assert refused.value.status == 403
