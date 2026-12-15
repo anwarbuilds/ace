@@ -182,6 +182,21 @@ PLATFORM_LIMITS = {
 }
 
 
+# Platforms that serve every board from one site. The polite gate lets one
+# request a second reach a site (backend/app/polite.py, 2026-12-15), so a
+# second worker on one of these would only wait for the first: one at a
+# time, and the other workers stay free for every other site. The scheduler
+# adds these to its configured limits (SCHEDULER_PLATFORM_LIMITS), which win.
+SINGLE_SITE_LIMITS = {
+    lane: 1
+    for lane in (
+        "greenhouse", "ashby", "lever", "smartrecruiters", "rippling", "paylocity", "bamboohr", "icims",
+        "pinpoint", "jazzhr", "recruitee", "applicantpro", "careerplug", "trakstar", "applicantstack",
+        "freshteam", "trinethire", "polymer", "clearcompany", "teamtailor", "gem",
+    )
+}
+
+
 # Platforms whose "too many requests" covers every board ACE reads there,
 # not one. From 2026-11-14 Workday answered 429 more and more often, and
 # from 2026-11-16 about 07:00Z to most requests: each of 975 boards backed

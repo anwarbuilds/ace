@@ -538,3 +538,40 @@ def test_a_move_to_a_host_that_refuses_ace_is_not_followed(
     assert recovery.closed_jobs == 0
     assert source(session, "smartrecruiters", "Amplitude1") is None
     assert source(session, "greenhouse", "amplitude").enabled
+
+
+def test_a_board_whose_own_host_refuses_ace_is_never_diagnosed_or_moved(
+    session: Session,
+) -> None:
+    """Polite gate, 2026-12-15: ACE no longer asks a host whose robots.txt
+    refuses it, so its boards fall silent. That silence is ACE following the
+    rules, not a move: the board stays enabled, dark and listed, and its
+    postings stay open."""
+
+    from backend.app.coverage.host_policy import REFUSED
+    from backend.app.db.models import HostPolicyRecord
+
+    session.add(
+        HostPolicyRecord(
+            host="api.smartrecruiters.com",
+            platform="smartrecruiters",
+            robots_verdict=REFUSED,
+            next_check_at=NOW,
+        )
+    )
+    add_source(
+        session,
+        source_type="smartrecruiters",
+        account="FictionalCo",
+        company="Fictional Co",
+        last_success=timedelta(days=2),
+    )
+    add_job(session, source="smartrecruiters", account="FictionalCo", external_id="sr1")
+
+    def diagnose(_company: str) -> Diagnosis:
+        raise AssertionError("a board on a refusing host must not be diagnosed")
+
+    assert recover_dark_sources(session, now=NOW, diagnose=diagnose) == []
+    assert source(session, "smartrecruiters", "FictionalCo").enabled
+    assert session.scalar(sa.select(JobRecord.is_active).where(JobRecord.external_id == "sr1")) is True
+    assert [d.source_account for d in dark_sources(session, now=NOW)] == ["FictionalCo"]

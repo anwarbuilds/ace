@@ -31,6 +31,7 @@ from backend.app.config import (
 )
 from backend.app.coverage.cadence import (
     promote_productive_sources,
+    slow_unproductive_sources,
 )
 from backend.app.coverage.diagnosis import (
     diagnose,
@@ -106,6 +107,7 @@ from backend.scripts.register_network_boards import (
     known_boards,
     register as register_board,
 )
+from backend.app.scheduling.runtime import SINGLE_SITE_LIMITS
 from backend.app.scheduling import (
     SchedulerRuntime,
     SourceDefinition,
@@ -330,6 +332,13 @@ def main(
     configure_logging(
         level=args.log_level
     )
+
+    # Every request this process sends goes through the polite gate: one
+    # name, robots.txt and its Content Signals asked first, one request a
+    # second per site (backend/app/polite.py).
+    from backend.app.polite import install as install_polite_gate
+
+    install_polite_gate()
 
     settings = get_settings()
 
@@ -1134,6 +1143,26 @@ def main(
                 session
             )
 
+            slowed = slow_unproductive_sources(
+                session
+            )
+
+        for change in slowed:
+            LOGGER.info(
+                (
+                    "source_slowed "
+                    "company=%r source=%s/%s "
+                    "passing_roles=0 "
+                    "interval_seconds=%d->%d "
+                    "reason=found_automatically_no_passing_role"
+                ),
+                change.company_name,
+                change.source_type,
+                change.source_account,
+                change.old_interval,
+                change.new_interval,
+            )
+
         for promotion in promotions:
             LOGGER.info(
                 (
@@ -1242,9 +1271,13 @@ def main(
         registry=registry,
         poller=poll_source,
         concurrency=settings.scheduler_workers,
-        platform_limits=(
-            settings.scheduler_platform_limit_map
-        ),
+        # One worker at a time on a platform that serves every board from
+        # one site (the polite gate's one request a second), then the
+        # configured limits.
+        platform_limits={
+            **SINGLE_SITE_LIMITS,
+            **settings.scheduler_platform_limit_map,
+        },
         # A Workday pause holds every reader in this process, sweeps too.
         holds=HOLDS,
         cycle_recorder=record_cycle,

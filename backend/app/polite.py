@@ -1,0 +1,532 @@
+"""Every request ACE sends to someone else's site passes through here.
+
+Why (2026-12-15). Cloudflare declined to list ACE as a verified bot, naming
+robots.txt compliance, Content Signals and request rates. Measured that day:
+robots.txt was asked only when a board was first added, never again, so 155
+SmartRecruiters boards kept being read on a host whose robots.txt disallows
+the path; nothing read the Content-Signal lines Cloudflare's sites carry; and
+nothing limited how fast one site was asked (6,335 requests in an hour to
+Ashby's API, 318 in its busiest minute, 252 in one minute to one employer's
+careers site, a "too many requests" from another). ACE also went by five
+names, and signed only its Workday requests.
+
+What every request now does, in this order, before it leaves:
+
+1. It goes by one name, ``USER_AGENT``, which links to the page describing
+   the reader, and carries ACE's Web Bot Auth signature when a key is set.
+2. ACE reads the host's robots.txt first (kept for a day, under ACE's own
+   name) and follows it as RFC 9309 says: the group naming ``ace``, else
+   ``*``; the longest matching rule decides, Allow winning a tie; a robots
+   file that answers 4xx (other than 429) has no rules; one that cannot be
+   reached (5xx, 429, no answer) means nothing may be read until it can,
+   unless ACE holds a copy read within the last 30 days.
+3. Content Signals: ACE's only use of what it reads is search-like (a
+   private index of postings, shown to its one user with a link back to the
+   employer), so ``search=no`` is a refusal. ACE never puts what it reads
+   into an AI model (``ai-input``) or trains one (``ai-train``), so those
+   signals need nothing more from the reader.
+4. At most one request a second to one site (its registrable domain, so
+   every Workday career site counts as one site), slower when the site's
+   robots.txt sets a Crawl-delay.
+
+A request robots.txt refuses never leaves: the reader gets a local 403
+marked ``X-ACE-Gate: robots`` (or ``content-signal``), which the scheduler
+already treats as a refusal: it backs off and closes nothing. A robots file
+that cannot be reached, or a wait longer than ``MAX_WAIT_SECONDS``, gives a
+local 429 with Retry-After.
+
+Requests that are not reading someone's site pass untouched: ACE's own
+hosts, this machine, and authenticated calls made for the owner (Gmail,
+Google sign-in, the mail sender: they carry credentials or go to Google's
+account APIs).
+
+The gate wraps ``httpx.HTTPTransport.handle_request``, which every reader's
+client ends in, so no reader can go around it. ``install()`` runs once at
+the start of the scheduler and of the API. Tests that use
+``httpx.MockTransport`` never touch the network and are not affected.
+"""
+
+from __future__ import annotations
+
+import email.message
+import io
+import logging
+import re
+import threading
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from typing import Callable
+from urllib.parse import urljoin, urlsplit
+
+import httpx
+
+logger = logging.getLogger("ace.polite")
+
+USER_AGENT = "ACE/0.1 (personal job search; +https://ace.opik.net/bot)"
+
+# The product token robots.txt groups are matched against (RFC 9309 2.2.1).
+TOKEN = "ace"
+
+# One request a second to one site, unless its robots.txt asks for longer.
+MIN_GAP_SECONDS = 1.0
+
+# A request that would wait longer than this for its turn is not sent now.
+MAX_WAIT_SECONDS = 30.0
+
+# A bot check (Cloudflare's "cf-mitigated: challenge") stops every request to
+# that site for a day; it is never retried sooner.
+BOT_CHECK_HOLD_SECONDS = 24 * 3600
+
+ROBOTS_FRESH_SECONDS = 24 * 3600
+ROBOTS_STALE_LIMIT_SECONDS = 30 * 24 * 3600
+ROBOTS_RETRY_SECONDS = 600
+ROBOTS_MAX_BYTES = 500 * 1024
+ROBOTS_REDIRECTS = 5
+ROBOTS_TIMEOUT = {"connect": 10.0, "read": 15.0, "write": 10.0, "pool": 10.0}
+
+# Hosts that are not someone else's site to read: ACE itself and Google's
+# account and Gmail APIs, used with the owner's own grant.
+EXEMPT_HOSTS = frozenset({
+    "localhost", "127.0.0.1", "::1",
+    "ace.opik.net",
+    "gmail.googleapis.com", "www.googleapis.com", "oauth2.googleapis.com",
+    "openidconnect.googleapis.com", "accounts.google.com",
+})
+
+# Credentials mean a call made for the owner with their own key, not a read.
+CREDENTIAL_HEADERS = ("authorization", "x-api-key")
+
+# Second-level labels under which a registrable domain takes three labels.
+_TWO_LEVEL = frozenset({
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au", "co.nz", "co.jp", "co.in", "co.kr",
+    "com.br", "com.mx", "com.cn", "com.sg", "com.hk", "com.tw", "co.za", "com.tr", "com.ar", "co.il",
+})
+
+
+def site_of(host: str) -> str:
+    """The registrable domain one rate limit covers: 'fis.wd5.myworkdayjobs.com' -> 'myworkdayjobs.com'."""
+
+    host = host.lower().rstrip(".")
+    if re.fullmatch(r"[\d.]+|\[?[0-9a-f:]+\]?", host):
+        return host
+    labels = host.split(".")
+    if len(labels) >= 3 and ".".join(labels[-2:]) in _TWO_LEVEL:
+        return ".".join(labels[-3:])
+    return ".".join(labels[-2:])
+
+
+@dataclass(frozen=True)
+class Rules:
+    """What one robots.txt says to ACE."""
+
+    rules: tuple[tuple[bool, str], ...] = ()
+    crawl_delay: float | None = None
+    signals: tuple[tuple[str, str], ...] = ()
+
+    def allows(self, target: str) -> bool:
+        best_length, best_allowed = -1, True
+        for allowed, pattern in self.rules:
+            if not pattern or not _matches(pattern, target):
+                continue
+            if len(pattern) > best_length or (len(pattern) == best_length and allowed):
+                best_length, best_allowed = len(pattern), allowed
+        return best_allowed
+
+    def signal(self, name: str) -> str | None:
+        found = [value for key, value in self.signals if key == name]
+        return found[-1] if found else None
+
+
+NO_RULES = Rules()
+
+
+def _matches(pattern: str, target: str) -> bool:
+    anchored = pattern.endswith("$")
+    body = pattern[:-1] if anchored else pattern
+    regex = "^" + "".join(".*" if c == "*" else re.escape(c) for c in body) + ("$" if anchored else "")
+    return re.match(regex, target) is not None
+
+
+def _signals(value: str) -> list[tuple[str, str]]:
+    found = []
+    for part in value.split(","):
+        key, sep, setting = part.partition("=")
+        if sep:
+            found.append((key.strip().lower(), setting.strip().lower()))
+    return found
+
+
+def parse(text: str, token: str = TOKEN) -> Rules:
+    """The rules robots.txt gives ``token``: its own groups if any name it, else the '*' groups.
+
+    Groups naming the same agent are merged (RFC 9309 2.2.1). Crawl-delay and
+    Content-Signal lines belong to the group they sit in; a Content-Signal
+    before any group applies to everyone.
+    """
+
+    groups: list[tuple[list[str], list[tuple[bool, str]], list[float], list[tuple[str, str]]]] = []
+    agents: list[str] = []
+    current = None
+    in_body = False
+    everyone_signals: list[tuple[str, str]] = []
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        key, value = key.strip().lower(), value.strip()
+        if key == "user-agent":
+            if in_body or current is None:
+                agents = []
+                current = (agents, [], [], [])
+                groups.append(current)
+                in_body = False
+            agents.append(value.lower())
+        elif key in ("allow", "disallow"):
+            if current is not None:
+                in_body = True
+                current[1].append((key == "allow", value))
+        elif key == "crawl-delay":
+            if current is not None:
+                in_body = True
+                try:
+                    current[2].append(float(value))
+                except ValueError:
+                    pass
+        elif key == "content-signal":
+            if current is None:
+                everyone_signals.extend(_signals(value))
+            else:
+                in_body = True
+                current[3].extend(_signals(value))
+
+    def product(agent: str) -> str:
+        return agent.split("/", 1)[0].strip()
+
+    own = [g for g in groups if any(product(a) == token for a in g[0])]
+    chosen = own or [g for g in groups if "*" in g[0]]
+    rules = tuple(rule for g in chosen for rule in g[1])
+    delays = [d for g in chosen for d in g[2] if d >= 0]
+    signals = tuple(everyone_signals + [s for g in chosen for s in g[3]])
+    return Rules(rules=rules, crawl_delay=max(delays) if delays else None, signals=signals)
+
+
+@dataclass
+class _Robots:
+    rules: Rules | None  # None: nothing may be read (unreachable, no usable copy)
+    fetched_at: float
+    good_at: float | None
+    note: str
+
+
+@dataclass
+class Decision:
+    allowed: bool
+    reason: str = ""
+    kind: str = ""  # robots, content-signal, robots-unreachable
+    delay: float = MIN_GAP_SECONDS
+
+
+Original = Callable[[httpx.HTTPTransport, httpx.Request], httpx.Response]
+
+
+@dataclass
+class Gate:
+    """Robots.txt, Content Signals, pace and one name for every outgoing request."""
+
+    clock: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], None] = time.sleep
+    signer_factory: Callable[[], object | None] | None = None
+    min_gap: float = MIN_GAP_SECONDS
+    max_wait: float = MAX_WAIT_SECONDS
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+    _robots: dict[str, _Robots] = field(default_factory=dict)
+    _host_locks: dict[str, threading.Lock] = field(default_factory=dict)
+    _next: dict[str, float] = field(default_factory=dict)
+    _said: dict[str, float] = field(default_factory=dict)
+    _held: dict[str, float] = field(default_factory=dict)
+    # The unwrapped send and a transport of its own, for robots files asked on behalf of urllib readers.
+    original: Original | None = None
+    _own: httpx.HTTPTransport | None = None
+
+    # -- who passes untouched ------------------------------------------------
+    @staticmethod
+    def exempt(request: httpx.Request) -> bool:
+        host = (request.url.host or "").lower()
+        if host in EXEMPT_HOSTS or host.endswith(".localhost"):
+            return True
+        return any(name in request.headers for name in CREDENTIAL_HEADERS)
+
+    # -- name and signature --------------------------------------------------
+    def _identify(self, request: httpx.Request) -> None:
+        request.headers["User-Agent"] = USER_AGENT
+        if "signature" in request.headers:
+            return
+        signer = self._signer()
+        if signer is not None:
+            from backend.app.adapters.web_bot_auth import authority
+
+            for name, value in signer.request_headers(authority(request.url)).items():  # type: ignore[attr-defined]
+                request.headers[name] = value
+
+    def _signer(self):
+        if self.signer_factory is not None:
+            return self.signer_factory()
+        from backend.app.adapters.web_bot_auth import configured_signer
+
+        return configured_signer()
+
+    # -- pace -----------------------------------------------------------------
+    def _turn(self, site: str, gap: float) -> float | None:
+        """Reserve this site's next turn; how long to wait for it, or None when too long."""
+
+        with self._lock:
+            now = self.clock()
+            start = max(now, self._next.get(site, now))
+            wait = start - now
+            if wait > self.max_wait:
+                return None
+            self._next[site] = start + gap
+            return wait
+
+    def _wait_turn(self, site: str, gap: float) -> bool:
+        wait = self._turn(site, gap)
+        if wait is None:
+            return False
+        if wait > 0:
+            self.sleep(wait)
+        return True
+
+    # -- robots.txt -----------------------------------------------------------
+    def _host_lock(self, key: str) -> threading.Lock:
+        with self._lock:
+            return self._host_locks.setdefault(key, threading.Lock())
+
+    def robots(self, transport: httpx.HTTPTransport, original: Original, url: httpx.URL) -> _Robots:
+        key = f"{url.scheme}://{url.netloc.decode('ascii') if isinstance(url.netloc, bytes) else url.netloc}"
+        with self._host_lock(key):
+            now = self.clock()
+            held = self._robots.get(key)
+            if held is not None:
+                age = now - held.fetched_at
+                if held.rules is not None and age < ROBOTS_FRESH_SECONDS:
+                    return held
+                if held.rules is None and age < ROBOTS_RETRY_SECONDS:
+                    return held
+            read = self._read_robots(transport, original, key, url.host or "")
+            if read.rules is None and held is not None and held.good_at is not None \
+                    and now - held.good_at < ROBOTS_STALE_LIMIT_SECONDS:
+                # Unreachable now: keep following the last copy that was read (RFC 9309 2.4).
+                read = _Robots(held.rules, now, held.good_at, read.note + " Following the copy read earlier.")
+                # Ask again after the retry interval, not a day.
+                read.fetched_at = now - ROBOTS_FRESH_SECONDS + ROBOTS_RETRY_SECONDS
+            self._robots[key] = read
+            return read
+
+    def _read_robots(self, transport, original: Original, origin: str, host: str) -> _Robots:
+        now = self.clock()
+        url = origin + "/robots.txt"
+        for _ in range(ROBOTS_REDIRECTS + 1):
+            target = httpx.URL(url)
+            if not self._wait_turn(site_of(target.host or host), self.min_gap):
+                return _Robots(None, now, None, "Its robots file could not be asked yet (ACE's turn was too far off).")
+            request = httpx.Request("GET", target, headers={"Accept": "text/plain, */*"},
+                                    extensions={"timeout": dict(ROBOTS_TIMEOUT)})
+            self._identify(request)
+            try:
+                response = original(transport, request)
+            except httpx.HTTPError as exc:
+                return _Robots(None, now, None, f"Its robots file did not answer ({type(exc).__name__}).")
+            try:
+                status = response.status_code
+                if 300 <= status < 400 and response.headers.get("location"):
+                    url = urljoin(url, response.headers["location"])
+                    continue
+                if 200 <= status < 300:
+                    body = b""
+                    for chunk in response.iter_bytes():
+                        body += chunk
+                        if len(body) >= ROBOTS_MAX_BYTES:
+                            body = body[:ROBOTS_MAX_BYTES]
+                            break
+                    return _Robots(parse(body.decode("utf-8", "replace")), now, now, f"Robots file read ({status}).")
+                if 400 <= status < 500 and status != 429:
+                    return _Robots(NO_RULES, now, now, f"Robots file answered {status}: no rules.")
+                return _Robots(None, now, None, f"Robots file answered {status}: nothing is read until it answers.")
+            finally:
+                response.close()
+        return _Robots(None, now, None, "Robots file redirected too many times.")
+
+    def decide(self, transport, original: Original, request: httpx.Request) -> Decision:
+        url = request.url
+        if url.path == "/robots.txt":
+            return Decision(True, delay=self.min_gap)
+        held = self.robots(transport, original, url)
+        if held.rules is None:
+            return Decision(False, held.note, "robots-unreachable")
+        rules = held.rules
+        target = url.raw_path.decode("ascii", "replace") or "/"
+        if not rules.allows(target):
+            return Decision(False, "Robots file disallows " + target.split("?", 1)[0] + ".", "robots")
+        if rules.signal("search") == "no":
+            return Decision(False, "Content-Signal search=no.", "content-signal")
+        delay = max(self.min_gap, rules.crawl_delay or 0.0)
+        return Decision(True, delay=delay)
+
+    # -- the wrapper ----------------------------------------------------------
+    def handle(self, transport: httpx.HTTPTransport, request: httpx.Request, original: Original) -> httpx.Response:
+        if self.exempt(request):
+            return original(transport, request)
+        self._identify(request)
+        host = request.url.host or ""
+        site = site_of(host)
+        held = self._held_for(site)
+        if held:
+            return _local(request, 429, "Stopped after a bot check (ACE gate)", "bot-check",
+                          {"Retry-After": str(int(held))})
+        decision = self.decide(transport, original, request)
+        if not decision.allowed:
+            self._say(host, decision)
+            if decision.kind == "robots-unreachable":
+                return _local(request, 429, "Robots file unreachable (ACE gate)", decision.kind,
+                              {"Retry-After": str(ROBOTS_RETRY_SECONDS)})
+            return _local(request, 403, "Refused by robots.txt (ACE gate)", decision.kind)
+        if not self._wait_turn(site, decision.delay):
+            return _local(request, 429, "Waiting for this site's turn (ACE gate)", "pace",
+                          {"Retry-After": str(int(self.max_wait))})
+        response = original(transport, request)
+        self._note_bot_check(site, host, response)
+        return response
+
+    def _held_for(self, site: str) -> float:
+        """Seconds left in a site's stop after a bot check, or 0."""
+
+        with self._lock:
+            until = self._held.get(site, 0.0)
+        return max(0.0, until - self.clock())
+
+    def _note_bot_check(self, site: str, host: str, response: httpx.Response) -> None:
+        if response.headers.get("cf-mitigated", "").strip().lower() != "challenge":
+            return
+        with self._lock:
+            self._held[site] = self.clock() + BOT_CHECK_HOLD_SECONDS
+        logger.info("polite_bot_check host=%s site=%s held_seconds=%d", host, site, BOT_CHECK_HOLD_SECONDS)
+
+    def _say(self, host: str, decision: Decision) -> None:
+        """One log line per host and kind an hour."""
+
+        key = host + " " + decision.kind
+        now = self.clock()
+        with self._lock:
+            if now - self._said.get(key, -1e18) < 3600:
+                return
+            self._said[key] = now
+        logger.info("polite_refused host=%s kind=%s reason=%s", host, decision.kind, decision.reason)
+
+
+    # -- urllib readers (discovery's probes) -----------------------------------
+    def check_url(self, method: str, url: str, headers: dict[str, str]) -> tuple[Decision, dict[str, str]]:
+        """The same decision for a request made with urllib: the headers to send and whether it may go.
+
+        Waits for the site's turn when it may; the caller raises the refusal.
+        """
+
+        request = httpx.Request(method, url, headers=headers)
+        if self.exempt(request):
+            return Decision(True), dict(request.headers)
+        self._identify(request)
+        if self._held_for(site_of(request.url.host or "")):
+            return Decision(False, "Stopped after a bot check.", "bot-check"), dict(request.headers)
+        if self.original is None:
+            self.original = httpx.HTTPTransport.handle_request
+        if self._own is None:
+            self._own = httpx.HTTPTransport()
+        decision = self.decide(self._own, self.original, request)
+        if not decision.allowed:
+            self._say(request.url.host or "", decision)
+            return decision, dict(request.headers)
+        if not self._wait_turn(site_of(request.url.host or ""), decision.delay):
+            return Decision(False, "Waiting for this site's turn.", "pace"), dict(request.headers)
+        return decision, dict(request.headers)
+
+
+class _UrllibGate(urllib.request.BaseHandler):
+    """urllib's way into the same gate: one name, robots.txt, Content Signals and pace."""
+
+    handler_order = 100
+
+    def __init__(self, gate: Gate) -> None:
+        self._gate = gate
+
+    def _before(self, req: urllib.request.Request) -> urllib.request.Request:
+        headers = dict(req.header_items())
+        decision, sent = self._gate.check_url(req.get_method(), req.full_url, headers)
+        if not decision.allowed:
+            status = 403 if decision.kind in ("robots", "content-signal") else 429
+            phrase = "Refused by robots.txt (ACE gate)" if status == 403 else "Not now (ACE gate)"
+            raise urllib.error.HTTPError(req.full_url, status, phrase,
+                                         _message({"X-ACE-Gate": decision.kind}),
+                                         io.BytesIO(phrase.encode("ascii")))
+        for name, value in sent.items():
+            if name.lower() in ("user-agent", "signature", "signature-input", "signature-agent"):
+                req.add_unredirected_header(name.capitalize(), value)
+                req.headers.pop(name.capitalize(), None)
+        return req
+
+    http_request = _before
+    https_request = _before
+
+
+def _message(values: dict[str, str]):
+    message = email.message.Message()
+    for name, value in values.items():
+        message[name] = value
+    return message
+
+
+def _local(request: httpx.Request, status: int, phrase: str, kind: str, extra: dict[str, str] | None = None) -> httpx.Response:
+    headers = {"X-ACE-Gate": kind, "Content-Type": "text/plain", **(extra or {})}
+    return httpx.Response(status, headers=headers, content=phrase.encode("ascii"), request=request,
+                          extensions={"reason_phrase": phrase.encode("ascii"), "http_version": b"HTTP/1.1"})
+
+
+_installed: tuple[Original, Gate] | None = None
+
+
+def install(gate: Gate | None = None) -> Gate:
+    """Route every real HTTP request in this process through the gate. Idempotent."""
+
+    global _installed
+    if _installed is not None:
+        return _installed[1]
+    original: Original = httpx.HTTPTransport.handle_request
+    chosen = gate or Gate()
+
+    def handle_request(self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        return chosen.handle(self, request, original)
+
+    httpx.HTTPTransport.handle_request = handle_request  # type: ignore[method-assign]
+    chosen.original = original
+    urllib.request.install_opener(urllib.request.build_opener(_UrllibGate(chosen)))
+    _installed = (original, chosen)
+    logger.info("polite_gate_installed user_agent=%r min_gap=%s", USER_AGENT, chosen.min_gap)
+    return chosen
+
+
+def uninstall() -> None:
+    """Undo ``install`` (tests)."""
+
+    global _installed
+    if _installed is not None:
+        httpx.HTTPTransport.handle_request = _installed[0]  # type: ignore[method-assign]
+        urllib.request.install_opener(None)
+        _installed = None
+
+
+def installed() -> Gate | None:
+    return _installed[1] if _installed else None
+
+
+__all__ = ["Gate", "Rules", "USER_AGENT", "TOKEN", "install", "installed", "parse", "site_of", "uninstall"]

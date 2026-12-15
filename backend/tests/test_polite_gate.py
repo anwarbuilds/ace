@@ -1,0 +1,287 @@
+"""The polite gate: robots.txt, Content Signals, one request a second per site, one name. Fictional hosts only."""
+
+from __future__ import annotations
+
+import urllib.error
+import urllib.request
+
+import httpx
+import pytest
+
+from backend.app import polite
+from backend.app.polite import Gate, parse, site_of
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.slept: list[float] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(round(seconds, 3))
+        self.now += seconds
+
+
+class Net:
+    """What the network would answer, and every request that left."""
+
+    def __init__(self, robots: dict[str, tuple[int, str, dict[str, str]] | Exception]) -> None:
+        self.robots = robots
+        self.sent: list[httpx.Request] = []
+
+    def __call__(self, transport, request: httpx.Request) -> httpx.Response:
+        self.sent.append(request)
+        if request.url.path == "/robots.txt":
+            answer = self.robots.get(request.url.host, (404, "", {}))
+            if isinstance(answer, Exception):
+                raise answer
+            status, body, headers = answer
+            return httpx.Response(status, text=body, headers=headers, request=request)
+        return httpx.Response(200, json={"ok": True}, request=request)
+
+
+def make(robots, **kwargs):
+    clock = Clock()
+    gate = Gate(clock=clock, sleep=clock.sleep, signer_factory=lambda: None, **kwargs)
+    return gate, clock, Net(robots)
+
+
+def send(gate, net, url, method="GET", headers=None):
+    return gate.handle(None, httpx.Request(method, url, headers=headers or {}), net)
+
+
+def pages(net):
+    return [str(r.url) for r in net.sent if r.url.path != "/robots.txt"]
+
+
+# -- robots.txt rules ---------------------------------------------------------
+
+def test_a_disallowed_path_never_leaves_and_answers_a_local_403():
+    gate, _, net = make({"api.example-jobs.test": (200, "User-agent: *\nDisallow: /v1/companies/\n", {})})
+    response = send(gate, net, "https://api.example-jobs.test/v1/companies/acme/postings")
+    assert response.status_code == 403
+    assert response.headers["X-ACE-Gate"] == "robots"
+    assert pages(net) == []
+
+
+def test_an_allowed_path_is_sent_with_one_name():
+    gate, _, net = make({"boards.example.test": (200, "User-agent: *\nDisallow: /private\n", {})})
+    response = send(gate, net, "https://boards.example.test/v1/boards/acme/jobs", headers={"User-Agent": "something-else"})
+    assert response.status_code == 200
+    sent = [r for r in net.sent if r.url.path != "/robots.txt"]
+    assert sent[0].headers["User-Agent"] == polite.USER_AGENT
+    robots = [r for r in net.sent if r.url.path == "/robots.txt"]
+    assert robots and robots[0].headers["User-Agent"] == polite.USER_AGENT
+
+
+def test_a_group_naming_ace_wins_over_the_star_group():
+    text = "User-agent: *\nAllow: /\n\nUser-agent: ACE\nDisallow: /jobs\n"
+    assert not parse(text).allows("/jobs/1")
+    assert parse(text).allows("/about")
+    other = "User-agent: *\nDisallow: /jobs\n\nUser-agent: OtherBot\nAllow: /\n"
+    assert not parse(other).allows("/jobs/1")
+
+
+def test_longest_rule_wins_and_allow_wins_a_tie():
+    text = "User-agent: *\nDisallow: /jobs\nAllow: /jobs/public\nDisallow: /x$\nAllow: /x$\n"
+    rules = parse(text)
+    assert not rules.allows("/jobs/2")
+    assert rules.allows("/jobs/public/2")
+    assert rules.allows("/x")
+
+
+def test_wildcards_and_the_query_string_count():
+    rules = parse("User-agent: *\nDisallow: /*?page=\nDisallow: /*.json$\n")
+    assert not rules.allows("/search?page=2")
+    assert rules.allows("/search")
+    assert not rules.allows("/feed/jobs.json")
+    assert rules.allows("/feed/jobs.json?x=1")
+
+
+def test_robots_is_read_once_a_day_per_host():
+    gate, clock, net = make({"careers.example.test": (200, "User-agent: *\nAllow: /\n", {})})
+    send(gate, net, "https://careers.example.test/a")
+    send(gate, net, "https://careers.example.test/b")
+    assert [r.url.path for r in net.sent].count("/robots.txt") == 1
+    clock.now += 24 * 3600 + 1
+    send(gate, net, "https://careers.example.test/c")
+    assert [r.url.path for r in net.sent].count("/robots.txt") == 2
+
+
+def test_a_robots_file_answering_4xx_has_no_rules():
+    gate, _, net = make({"api.example.test": (401, "", {})})
+    assert send(gate, net, "https://api.example.test/posting-api/job-board/acme").status_code == 200
+
+
+def test_an_unreachable_robots_file_means_nothing_is_read_until_it_answers():
+    gate, clock, net = make({"slow.example.test": (503, "", {})})
+    response = send(gate, net, "https://slow.example.test/jobs")
+    assert response.status_code == 429 and response.headers["X-ACE-Gate"] == "robots-unreachable"
+    assert pages(net) == []
+    net.robots["slow.example.test"] = httpx.ConnectTimeout("no answer")
+    clock.now += 601
+    assert send(gate, net, "https://slow.example.test/jobs").status_code == 429
+    net.robots["slow.example.test"] = (200, "User-agent: *\nAllow: /\n", {})
+    clock.now += 601
+    assert send(gate, net, "https://slow.example.test/jobs").status_code == 200
+
+
+def test_a_copy_read_earlier_is_followed_while_the_robots_file_is_unreachable():
+    gate, clock, net = make({"site.example.test": (200, "User-agent: *\nDisallow: /closed\n", {})})
+    assert send(gate, net, "https://site.example.test/open").status_code == 200
+    net.robots["site.example.test"] = (500, "", {})
+    clock.now += 24 * 3600 + 1
+    assert send(gate, net, "https://site.example.test/open").status_code == 200
+    assert send(gate, net, "https://site.example.test/closed").status_code == 403
+
+
+def test_robots_redirects_are_followed():
+    gate, _, net = make({
+        "old.example.test": (301, "", {"Location": "https://new.example.test/robots.txt"}),
+        "new.example.test": (200, "User-agent: *\nDisallow: /\n", {}),
+    })
+    assert send(gate, net, "https://old.example.test/jobs").status_code == 403
+
+
+# -- Content Signals ------------------------------------------------------------
+
+def test_content_signal_search_no_is_a_refusal():
+    text = "User-Agent: *\nContent-Signal: search=no, ai-train=no\nAllow: /\n"
+    gate, _, net = make({"cf.example.test": (200, text, {})})
+    response = send(gate, net, "https://cf.example.test/careers/1")
+    assert response.status_code == 403 and response.headers["X-ACE-Gate"] == "content-signal"
+    assert pages(net) == []
+
+
+def test_cloudflares_managed_signals_allow_acees_search_like_use():
+    text = ("# As a condition of accessing this website, you agree to abide by the following content signals\n"
+            "User-Agent: *\nContent-Signal: search=yes,ai-train=no\nAllow: /\n")
+    rules = parse(text)
+    assert rules.signal("search") == "yes" and rules.signal("ai-train") == "no"
+    gate, _, net = make({"cf.example.test": (200, text, {})})
+    assert send(gate, net, "https://cf.example.test/careers/1").status_code == 200
+
+
+def test_a_signal_before_any_group_applies_to_everyone():
+    assert parse("Content-Signal: search=no\nUser-agent: *\nAllow: /\n").signal("search") == "no"
+
+
+# -- pace -----------------------------------------------------------------------
+
+def test_one_request_a_second_to_one_site():
+    gate, clock, net = make({"api.example-ats.test": (404, "", {})})
+    for n in range(4):
+        send(gate, net, f"https://api.example-ats.test/boards/{n}")
+    # the robots read takes the first turn, then one request a second
+    assert sum(clock.slept) == pytest.approx(4.0)
+
+
+def test_every_tenant_of_one_platform_counts_as_one_site():
+    assert site_of("fis.wd5.myworkdayjobs.com") == site_of("acme.wd1.myworkdayjobs.com") == "myworkdayjobs.com"
+    assert site_of("careers.example.co.uk") == "example.co.uk"
+    assert site_of("127.0.0.1") == "127.0.0.1"
+    gate, clock, net = make({})
+    send(gate, net, "https://alpha.wd5.myworkdayjobs.test/a")
+    before = sum(clock.slept)
+    send(gate, net, "https://beta.wd5.myworkdayjobs.test/b")
+    assert sum(clock.slept) > before
+
+
+def test_different_sites_do_not_wait_for_each_other():
+    gate, clock, net = make({})
+    send(gate, net, "https://one.example-a.test/x")
+    waited = sum(clock.slept)
+    send(gate, net, "https://one.example-b.test/x")
+    # example-b waits only its own second after reading its robots file, never behind example-a
+    assert sum(clock.slept) == pytest.approx(waited + 1.0)
+
+
+def test_crawl_delay_slows_a_site_further():
+    gate, clock, net = make({"api.example-lever.test": (200, "User-agent: *\nCrawl-delay: 5\n", {})})
+    send(gate, net, "https://api.example-lever.test/a")
+    start = sum(clock.slept)
+    send(gate, net, "https://api.example-lever.test/b")
+    assert sum(clock.slept) - start == pytest.approx(5.0)
+
+
+def test_a_turn_too_far_off_is_not_waited_for():
+    gate, clock, net = make({"huge.example.test": (200, "User-agent: *\nCrawl-delay: 120\n", {})}, max_wait=30)
+    assert send(gate, net, "https://huge.example.test/a").status_code == 200
+    response = send(gate, net, "https://huge.example.test/b")
+    assert response.status_code == 429 and response.headers["X-ACE-Gate"] == "pace"
+    assert len(pages(net)) == 1
+
+
+# -- what passes untouched ------------------------------------------------------
+
+def test_owner_calls_with_credentials_and_ace_itself_pass_untouched():
+    gate, clock, net = make({})
+    send(gate, net, "https://gmail.googleapis.com/gmail/v1/users/me/messages", headers={"Authorization": "Bearer x"})
+    send(gate, net, "https://api.example-mail.test/emails", method="POST", headers={"Authorization": "Bearer y"})
+    send(gate, net, "http://127.0.0.1:8000/api/bot/key-directory")
+    send(gate, net, "https://ace.opik.net/healthz")
+    assert all(r.url.path != "/robots.txt" for r in net.sent)
+    assert clock.slept == []
+    assert "ace" not in net.sent[0].headers.get("User-Agent", "").lower()
+
+
+def test_every_request_is_signed_when_a_key_is_set():
+    class Signer:
+        def request_headers(self, target):
+            return {"Signature-Agent": '"https://ace.example"', "Signature-Input": "sig1=()", "Signature": "sig1=:x:"}
+
+    clock = Clock()
+    gate = Gate(clock=clock, sleep=clock.sleep, signer_factory=lambda: Signer())
+    net = Net({})
+    gate.handle(None, httpx.Request("GET", "https://jobs.example.test/1"), net)
+    assert all("Signature" in r.headers and "Signature-Agent" in r.headers for r in net.sent)
+
+
+def test_install_wraps_real_transports_only_and_undoes():
+    polite.uninstall()
+    original = httpx.HTTPTransport.handle_request
+    gate = polite.install(Gate(signer_factory=lambda: None))
+    try:
+        assert httpx.HTTPTransport.handle_request is not original
+        assert polite.install() is gate
+        mocked = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, text=r.headers.get("User-Agent", ""))))
+        assert mocked.get("https://jobs.example.test/x", headers={"User-Agent": "test"}).text == "test"
+    finally:
+        polite.uninstall()
+    assert httpx.HTTPTransport.handle_request is original
+
+
+def test_urllib_readers_go_through_the_same_gate():
+    gate, clock, net = make({"probe.example.test": (200, "User-agent: *\nDisallow: /closed\n", {})})
+    gate.original = net
+    gate._own = object()
+    handler = polite._UrllibGate(gate)
+    request = urllib.request.Request("https://probe.example.test/open", headers={"User-Agent": "old"})
+    handler.https_request(request)
+    assert request.unredirected_hdrs["User-agent"] == polite.USER_AGENT
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        handler.https_request(urllib.request.Request("https://probe.example.test/closed"))
+    assert refused.value.code == 403
+
+
+def test_a_bot_check_stops_the_whole_site_for_a_day():
+    class Challenging(Net):
+        def __call__(self, transport, request):
+            if request.url.path != "/robots.txt":
+                self.sent.append(request)
+                return httpx.Response(429, headers={"cf-mitigated": "challenge"}, request=request)
+            return super().__call__(transport, request)
+
+    clock = Clock()
+    gate = Gate(clock=clock, sleep=clock.sleep, signer_factory=lambda: None)
+    net = Challenging({})
+    assert gate.handle(None, httpx.Request("GET", "https://a.example-cf.test/jobs"), net).status_code == 429
+    second = gate.handle(None, httpx.Request("GET", "https://b.example-cf.test/jobs"), net)
+    assert second.status_code == 429 and second.headers["X-ACE-Gate"] == "bot-check"
+    assert len(pages(net)) == 1
+    clock.now += 24 * 3600 + 1
+    gate.handle(None, httpx.Request("GET", "https://b.example-cf.test/jobs"), net)
+    assert len(pages(net)) == 2

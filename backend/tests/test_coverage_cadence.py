@@ -22,6 +22,7 @@ from sqlalchemy.orm import (
 
 from backend.app.coverage.cadence import (
     promote_productive_sources,
+    slow_unproductive_sources,
 )
 from backend.app.db.base import Base
 from backend.app.db.models import (
@@ -269,13 +270,15 @@ def test_a_productive_workday_board_is_polled_every_fifteen_minutes(
     assert interval(session, "workday", "chewy/External") == 900
 
 
-def test_a_network_board_is_read_every_fifteen_minutes_like_any_quick_board(
+def test_a_network_board_is_read_hourly_until_it_produces_a_passing_role(
     session: Session,
 ) -> None:
-    """Owner, 2026-11-10: everything should reach them as fast as possible.
-    With fair turns, a one-request board at fifteen minutes is cheap, so a
-    startup board from a talent network no longer waits hourly for its
-    first passing role (it used to)."""
+    """Owner, 2026-11-10: everything should reach them as fast as possible,
+    so network boards were read every fifteen minutes. Owner, 2026-12-15:
+    make Cloudflare's verified bot review accept ACE, which named its request
+    rates. With one request a second per site, a board ACE found by itself
+    that has produced nothing wanted is read hourly, and one that has
+    produced a passing role every fifteen minutes."""
 
     add_source(
         session,
@@ -303,6 +306,48 @@ def test_a_network_board_is_read_every_fifteen_minutes_like_any_quick_board(
     }
 
     assert promoted == {
-        "fictional-quiet": 900,
         "fictional-hiring": 900,
     }
+    assert interval(session, "ashby", "fictional-quiet") == 3600
+
+
+def test_an_automatically_found_board_with_nothing_wanted_is_slowed_to_hourly(
+    session: Session,
+) -> None:
+    """Polite gate, 2026-12-15: one request a second to one site leaves room
+    for every board that has produced a passing role at fifteen minutes only
+    if the boards ACE found by itself, with nothing wanted yet, go hourly."""
+
+    for account, source in (("fictional-probe", "board_probe"), ("fictional-feed", "feed_link"),
+                            ("fictional-lead", "lead_ledger"), ("fictional-network", "talent_network"),
+                            ("fictional-moved", "dark_source_recovery")):
+        add_source(session, "ashby", account, 900, discovery_source=source)
+        add_job(session, "ashby", account, "REJECT", account)
+    add_source(session, "greenhouse", "fictional-productive", 900, discovery_source="feed_link")
+    add_job(session, "greenhouse", "fictional-productive", "PASS", "p1")
+
+    slowed = {change.source_account: (change.old_interval, change.new_interval)
+              for change in slow_unproductive_sources(session)}
+
+    assert slowed == {account: (900, 3600) for account in
+                      ("fictional-probe", "fictional-feed", "fictional-lead", "fictional-network", "fictional-moved")}
+    assert interval(session, "greenhouse", "fictional-productive") == 900
+    # Promotion does not undo it, and a first passing role brings it back.
+    assert promote_productive_sources(session) == []
+    add_job(session, "ashby", "fictional-feed", "PASS", "p2")
+    assert [(p.source_account, p.new_interval) for p in promote_productive_sources(session)] == [("fictional-feed", 900)]
+
+
+def test_the_owners_own_picks_and_hand_set_cadences_are_never_slowed(
+    session: Session,
+) -> None:
+    for account, source, every in (("fictional-curated", "curated_list", 900), ("fictional-hand", "added_by_hand", 900),
+                                   ("fictional-missed", "missed_role", 900), ("fictional-tracker", "simplify-new-grad", 300),
+                                   ("fictional-none", None, 900), ("fictional-fast", "feed_link", 300),
+                                   ("fictional-restored", "feed_link restored by owner 2026-11-23: defense employer", 900)):
+        add_source(session, "ashby", account, every, discovery_source=source)
+        add_job(session, "ashby", account, "REJECT", account)
+    add_source(session, "workday", "fictional/External", 900, discovery_source="feed_link")
+    add_source(session, "ashby", "fictional-off", 900, enabled=False, discovery_source="feed_link")
+
+    assert slow_unproductive_sources(session) == []
