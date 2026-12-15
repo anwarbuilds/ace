@@ -151,6 +151,8 @@ test("a failed grant shows when Gmail stopped, why, and one Reconnect button, an
     assert.match(status.textContent,/Last good check:/);
     assert.doesNotMatch(status.textContent,/Gmail needs attention/);
     assert.deepEqual(buttons(container),[["Reconnect Gmail",true]]);
+    assert.doesNotMatch(status.textContent,/Resume sync/);
+    assert.match(status.textContent,/Disconnect/);
     assert.deepEqual(calls,[]);
   });
 });

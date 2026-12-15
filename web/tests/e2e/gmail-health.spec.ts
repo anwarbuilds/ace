@@ -43,8 +43,10 @@ test("a stopped Gmail shows the sidebar dot and one Reconnect button, and reads 
   await expect(status.getByRole("heading", { name: /^Gmail stopped after / })).toBeVisible();
   await expect(status).toContainText("Google ended ACE's permission to read your email. Job emails that arrived after");
   await expect(status).toContainText("Last good check: today,");
-  await expect(status.getByRole("button")).toHaveCount(1);
+  // One action for a failed grant: Reconnect. Resume cannot bring a refused grant back.
+  await expect(status.locator(".btns button")).toHaveCount(1);
   await expect(status.getByRole("button", { name: "Reconnect Gmail" })).toBeVisible();
+  await expect(status.getByRole("button", { name: "Resume sync" })).toHaveCount(0);
   await expect(status).not.toContainText("Gmail needs attention");
 
   // The sidebar follows Gmail on its own; a visible page asks again at once.
