@@ -285,3 +285,13 @@ def test_a_bot_check_stops_the_whole_site_for_a_day():
     clock.now += 24 * 3600 + 1
     gate.handle(None, httpx.Request("GET", "https://b.example-cf.test/jobs"), net)
     assert len(pages(net)) == 2
+
+
+def test_a_bot_check_on_robots_txt_stops_the_site_and_readers_see_it_as_one():
+    gate, clock, net = make({"tenant.wd5.example-wd.test": (429, "", {"cf-mitigated": "challenge"})})
+    response = send(gate, net, "https://tenant.wd5.example-wd.test/wday/cxs/tenant/site/jobs", method="POST")
+    assert response.status_code == 429 and response.headers["cf-mitigated"] == "challenge"
+    again = send(gate, net, "https://other.wd5.example-wd.test/site/siteMap.xml")
+    assert again.status_code == 429 and again.headers["cf-mitigated"] == "challenge"
+    assert again.headers["X-ACE-Gate"] == "bot-check"
+    assert pages(net) == [] and len(net.sent) == 1

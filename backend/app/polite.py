@@ -341,6 +341,7 @@ class Gate:
                 return _Robots(None, now, None, f"Its robots file did not answer ({type(exc).__name__}).")
             try:
                 status = response.status_code
+                self._note_bot_check(site_of(target.host or host), target.host or host, response)
                 if 300 <= status < 400 and response.headers.get("location"):
                     url = urljoin(url, response.headers["location"])
                     continue
@@ -382,11 +383,11 @@ class Gate:
         self._identify(request)
         host = request.url.host or ""
         site = site_of(host)
-        held = self._held_for(site)
-        if held:
-            return _local(request, 429, "Stopped after a bot check (ACE gate)", "bot-check",
-                          {"Retry-After": str(int(held))})
+        if self._held_for(site):
+            return self._stopped(request, site)
         decision = self.decide(transport, original, request)
+        if self._held_for(site):  # its robots.txt answered with a bot check
+            return self._stopped(request, site)
         if not decision.allowed:
             self._say(host, decision)
             if decision.kind == "robots-unreachable":
@@ -399,6 +400,12 @@ class Gate:
         response = original(transport, request)
         self._note_bot_check(site, host, response)
         return response
+
+    def _stopped(self, request: httpx.Request, site: str) -> httpx.Response:
+        # Marked as the bot check it stands for, so a reader that keeps its
+        # own stop (Workday's, kept through restarts) records it too.
+        return _local(request, 429, "Stopped after a bot check (ACE gate)", "bot-check",
+                      {"Retry-After": str(int(self._held_for(site))), "cf-mitigated": "challenge"})
 
     def _held_for(self, site: str) -> float:
         """Seconds left in a site's stop after a bot check, or 0."""
