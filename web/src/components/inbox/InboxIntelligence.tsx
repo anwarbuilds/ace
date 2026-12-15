@@ -11,12 +11,13 @@ import { CompanyIdentity } from "@/components/CompanyIdentity";
 import { useApp } from "@/components/shell/AppProvider";
 import { getJson, RequestError, sendJson } from "@/lib/client";
 import { clean, parseDate } from "@/lib/format";
+import { gmailNotice, type GmailHealth } from "@/lib/gmailHealth";
 import { coverageText, verifyInbox, type InboxCoverage } from "@/lib/inboxSync";
 import { inboxHistoryLabel, type InboxEvidenceScope } from "@/lib/inboxScope";
 import { InboxReviewPanel, KIND, PENDING, senderParts, since, STATE, type InboxEvent as Event, type InboxMessage as Message, type InboxApplication as Application } from "./InboxReviewPanel";
 
 type Tab = "emails" | "register" | "audit" | "rules";
-interface Connection {coverage: InboxCoverage | null; available: boolean; connected: boolean; state: string; email: string | null; last_synced_at: string | null; following_changes: boolean; background_sync_enabled?: boolean; last_error: string | null; auto_outcomes_enabled: boolean; automation_available: boolean; auto_rejections: boolean}
+interface Connection {coverage: InboxCoverage | null; available: boolean; connected: boolean; state: string; email: string | null; last_synced_at: string | null; following_changes: boolean; background_sync_enabled?: boolean; last_error: string | null; auto_outcomes_enabled: boolean; automation_available: boolean; auto_rejections: boolean; health?: GmailHealth}
 interface Counts {stored: number; needs_review: number; automatic: number; manual: number; reviewed: number; receipts: number; updates: number; unlinked?: number; company_rejections?: number; classified_rejections?:number; classified_actions?:number; assessments?:number; interviews?:number; offers?:number; rejections?:number; stale: number}
 interface Page {items: Message[]; total: number; has_more: boolean; counts: Counts; view: string; latest_received_at: string | null; evidence_scope?:InboxEvidenceScope}
 interface Sync {running: boolean; note: string; error: string; progress: string}
@@ -52,7 +53,7 @@ function described(counts: Record<string, number>, rechecked: number, recorded: 
 }
 
 export function InboxIntelligence() {
-  const { refreshMarks, settleMarks, toast } = useApp();
+  const { refreshMarks, settleMarks, toast, tz } = useApp();
   const router = useRouter();
   const params = useSearchParams();
   const requested = params.get("decision") ?? "auto";
@@ -191,6 +192,9 @@ export function InboxIntelligence() {
   const checkedAgo = since(connection?.last_synced_at, now);
 
   let tone = "loading", headline = "Checking your Gmail connection", detail = "", buttons: ReactNode = null;
+  // INB-02: Gmail stopped (a failed grant, checks that stopped, or errors that keep coming), in plain words.
+  const notice = connection?.connected && !sync.running ? gmailNotice(connection.health, tz, now || undefined) : null;
+  const reconnect = <button className={notice?.primary === "reconnect" ? "btn primary" : "btn"} onClick={() => window.location.assign("/api/inbox/google/start")}>Reconnect Gmail</button>;
   if (connection && !connection.connected) {
     tone = "off";
     headline = connection.available ? "Connect Gmail to follow your applications" : "Gmail is not set up on this server";
@@ -199,6 +203,10 @@ export function InboxIntelligence() {
   } else if (connection && connection.state === "paused") {
     tone = "off"; headline = "Gmail sync is paused"; detail = "ACE is not reading new email. Resume to bring it in.";
     buttons = <button className="btn primary" disabled={busy} onClick={() => action(() => sendJson("PATCH", "/api/inbox/connection", {paused: false}), "Sync resumed")}>Resume sync</button>;
+  } else if (connection && notice) {
+    tone = connection.health?.tone === "warn" ? "warn" : "stop"; headline = notice.headline; detail = sync.error ? `${notice.detail} The last try failed: ${clean(sync.error)}` : notice.detail;
+    const check = <button className={notice.primary === "check" ? "btn primary" : "btn"} disabled={busy} onClick={() => void syncNow(true)}>Check now</button>;
+    buttons = <>{notice.primary === "check" ? check : reconnect}{notice.secondary === "reconnect" && reconnect}</>;
   } else if (connection && connection.state === "error") {
     tone = "warn"; headline = "Gmail needs attention"; detail = clean(connection.last_error) || "Google refused the saved connection.";
     buttons = <button className="btn primary" onClick={() => window.location.assign("/api/inbox/google/start")}>Reconnect Gmail</button>;
@@ -217,11 +225,12 @@ export function InboxIntelligence() {
   return <div className="pg inbox-page">
     <div className="page-hero"><div><div className="eyebrow">Application intelligence</div><h1 className="h1">Inbox Intelligence</h1><p className="subtitle">ACE identifies and files application email automatically. Assessments, interviews and offers have their own views. Only uncertain readings or decisions you held stay in clarification.</p></div></div>
     {page.evidence_scope&&<p className="inbox-status-note" aria-label="Email history period"><strong>Email history: {inboxHistoryLabel(page.evidence_scope)}</strong> · {page.evidence_scope.timezone}. Email categories and counts use this received-date period. Application records and audit history are preserved.</p>}
-    <section className={`inbox-status s-${tone}`} aria-live="polite" aria-busy={sync.running}>
-      <span className="inbox-status-icon" aria-hidden="true">{tone === "ok" ? <svg viewBox="0 0 24 24"><path d="m5 12.5 4.2 4.2L19 7"/></svg> : <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></svg>}</span>
+    <section className={`inbox-status s-${tone}${notice ? " is-gmail" : ""}`} aria-live="polite" aria-busy={sync.running}>
+      <span className="inbox-status-icon" aria-hidden="true">{notice ? <svg viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg> : tone === "ok" ? <svg viewBox="0 0 24 24"><path d="m5 12.5 4.2 4.2L19 7"/></svg> : <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></svg>}</span>
       <div className="inbox-status-text">
         <h2>{headline}</h2>
-        {detail && <p>{detail}</p>}
+        {detail && <p className={notice ? "inbox-status-note" : undefined}>{detail}</p>}
+        {notice?.meta && <p>{notice.meta}</p>}
         {!sync.running && sync.note && <p className="inbox-status-note">Last check: {sync.note}</p>}
         {ready && counts.stale > 0 && !sync.running && <p className="inbox-status-note">{plural(counts.stale, "email")} {counts.stale === 1 ? "was" : "were"} read under ACE&rsquo;s earlier rules. ACE re-reads {counts.stale === 1 ? "it" : "them"} when this page checks Gmail and records any clear rejection.</p>}
         {connection?.connected && <p className="inbox-status-meta">{connection.email} · Clear rejections recorded automatically: {connection.auto_rejections ? "on" : "off"} · <button className="link-btn" disabled={busy} onClick={() => action(() => sendJson("PATCH", "/api/inbox/connection", {paused: connection.state === "ready"}), connection.state === "ready" ? "Sync paused" : "Sync resumed")}>{connection.state === "ready" ? "Pause sync" : "Resume sync"}</button> · <button className="link-btn" disabled={busy} onClick={() => { if (window.confirm("Disconnect Gmail and revoke the saved grant? Stored audit history will remain.")) action(() => sendJson("DELETE", "/api/inbox/connection"), "Gmail disconnected"); }}>Disconnect</button></p>}

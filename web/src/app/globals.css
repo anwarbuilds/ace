@@ -1157,6 +1157,11 @@ html[data-navigating] .main.content{opacity:.62;cursor:progress;transition:opaci
 .sb-link.on::before{content:"";position:absolute;width:3px;left:-14px;top:10px;bottom:10px;border-radius:0 3px 3px 0;background:var(--accent)}
 .sb-count{margin-left:auto;border:1px solid var(--border-subtle);border-radius:7px;padding:2px 6px;background:var(--surface-1);
   font-size:var(--text-small);color:var(--text-secondary);font-variant-numeric:tabular-nums;}
+/* INB-02: Gmail stopped. A dot on Inbox Intelligence, on every page. */
+.sb-alert{margin-left:auto;flex:none;width:9px;height:9px;border-radius:50%;background:var(--danger);box-shadow:0 0 0 3px var(--danger-soft)}
+.sb-count+.sb-alert{margin-left:0}
+.sb-alert.warn{background:var(--warning);box-shadow:0 0 0 3px var(--warning-soft)}
+.sb.collapsed .sb-alert{position:absolute;top:7px;right:7px;margin:0}
 .sb-bottom{margin-top:auto;padding:12px 12px 4px;border-top:1px solid var(--border-subtle)}
 .sb-user{display:flex;align-items:center;gap:10px;margin:4px -7px 12px;padding:7px;border-radius:10px;color:var(--text);text-decoration:none;transition:background var(--base) var(--ease-out)}
 .sb-user:hover{background:var(--hover)}
@@ -1312,6 +1317,10 @@ html[data-navigating] .main.content{opacity:.62;cursor:progress;transition:opaci
 .inbox-status.s-wait{border-color:color-mix(in srgb,var(--accent) 45%,var(--border));background:color-mix(in srgb,var(--accent-soft) 45%,var(--surface-1))}
 .inbox-status.s-warn{border-color:color-mix(in srgb,var(--warning) 45%,var(--border))}
 .inbox-status.s-warn .inbox-status-icon{background:var(--warning-soft);color:var(--warning)}
+.inbox-status.s-stop{border-color:color-mix(in srgb,var(--danger) 40%,var(--border));box-shadow:var(--shadow-md)}
+.inbox-status.s-stop .inbox-status-icon{background:var(--danger-soft);color:var(--danger)}
+.inbox-status.s-stop h2{color:var(--danger)}
+.inbox-status.s-warn.is-gmail h2{color:var(--warning)}
 .inbox-status.s-busy .inbox-status-icon svg{animation:inbox-pulse 1.4s ease-in-out infinite}
 @keyframes inbox-pulse{50%{opacity:.35}}
 @media (prefers-reduced-motion:reduce){.inbox-status.s-busy .inbox-status-icon svg{animation:none}}
@@ -1481,6 +1490,7 @@ html[data-navigating] .main.content{opacity:.62;cursor:progress;transition:opaci
   .sb{padding:26px 9px 16px}
   .sb-brand-row{margin-left:9px;margin-right:9px}.sb-brand{font-size:21px}.sb-collapse{display:none}
   .sb-label,.sb-bottom,.sb-text,.sb-count{display:none}
+  .sb-alert{position:absolute;top:7px;right:7px;margin:0}
   .sb-link{justify-content:center;padding:12px 5px}
   .sb-link.on::before{left:-9px}
   .sb-group{margin-bottom:14px}

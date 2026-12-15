@@ -4,6 +4,7 @@ import { Icon } from "@/components/Icon";
 import { LeadsTab, NeedsYouTab, ScoreboardTab, SourcesTab } from "@/components/coverage/CoverageTabs";
 import { ScrollArea } from "@/components/shell/ScrollArea";
 import { apiGet, apiGetOr } from "@/lib/api";
+import type { GmailHealth } from "@/lib/gmailHealth";
 import { getPrefs } from "@/lib/prefs";
 import type {
   CapacityReport,
@@ -105,6 +106,7 @@ export default async function CoveragePage({ searchParams }: PageProps<"/app/cov
                 hosts={await apiGetOr<HostsReport | null>("/api/coverage/hosts", null)}
                 capacity={await apiGetOr<CapacityReport | null>("/api/coverage/capacity", null)}
                 schedule={await apiGetOr<ScheduleReport | null>("/api/coverage/schedule", null)}
+                gmail={await apiGetOr<GmailHealth | null>("/api/inbox/health", null)}
                 tz={tz}
                 show={show}
                 q={q}

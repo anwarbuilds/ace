@@ -5,12 +5,17 @@ import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { getJson } from "@/lib/client";
+import { gmailDotLabel, type GmailHealth } from "@/lib/gmailHealth";
+
 import { useApp } from "./AppProvider";
 import { NAV, isActive } from "./nav";
 import { NavIcon } from "./NavIcon";
 
 /** The application's navigation: three groups in the order the owner
  *  works, each entry its own route. Icons only on a narrow screen. */
+const GMAIL_CHECK_MS = 120_000;
+
 function accountName(displayName: string | null, email: string | null): string {
   if (displayName?.trim()) return displayName.trim();
   const local = email?.split("@", 1)[0]?.replace(/[._-]+/g, " ").trim();
@@ -23,16 +28,46 @@ export function Sidebar({
   displayName,
   email,
   avatarUpdatedAt,
+  gmail,
 }: {
   counts: Record<string, number | null>;
   displayName: string | null;
   email: string | null;
   avatarUpdatedAt: string | null;
+  gmail: GmailHealth | null;
 }) {
   const path = usePathname();
   const { marks } = useApp();
   const [collapsed, setCollapsed] = useState(false);
+  const [gmailNow, setGmailNow] = useState<GmailHealth | null>(null);
   const name = accountName(displayName, email);
+  // INB-02: the dot follows Gmail every two minutes while the page is open,
+  // on every page, so a stopped connection shows up within minutes.
+  const health = gmailNow ?? gmail;
+  const dot = gmailDotLabel(health);
+
+  useEffect(() => {
+    let live = true;
+    const check = () => {
+      if (document.visibilityState !== "visible") return;
+      getJson<GmailHealth>("/api/inbox/health")
+        .then((value) => { if (live) setGmailNow(value); })
+        .catch(() => {});
+    };
+    const timer = setInterval(check, GMAIL_CHECK_MS);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, []);
+
+  useEffect(() => {
+    // A fresh server answer (navigation or refresh) replaces the last polled one.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setGmailNow(null);
+  }, [gmail]);
 
   useEffect(() => {
     try {
@@ -86,6 +121,9 @@ export function Sidebar({
                   <NavIcon name={item.icon} />
                   <span className="sb-text">{item.label}</span>
                   {count ? <span className="sb-count">{count.toLocaleString("en-US")}</span> : null}
+                  {item.href === "/app/applications/inbox" && dot ? (
+                    <span className={`sb-alert${health?.tone === "warn" ? " warn" : ""}`} role="img" aria-label={dot} title={dot} />
+                  ) : null}
                 </Link>
               );
             })}
