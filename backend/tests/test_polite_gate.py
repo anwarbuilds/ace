@@ -396,3 +396,100 @@ def test_urllib_answers_reach_the_gate_too():
     request = urllib.request.Request("https://probe.example.test/open")
     assert isinstance(handler.https_response(request, Response()), Response)
     assert gate._next["example.test"] - clock.now == pytest.approx(300)
+
+
+# -- shared platform stops and the second look after a turn (2026-12-16) ----------------------------------------
+
+class Stop:
+    """A platform's own stop, as scheduling/holds.PlatformHold offers it to the gate."""
+
+    def __init__(self, clock, seconds=0.0):
+        self.clock = clock
+        self.until = clock.now + seconds
+        self.bot_checks = 0
+
+    def remaining(self):
+        return max(0.0, self.until - self.clock.now)
+
+    def stop_after_bot_check(self):
+        self.bot_checks += 1
+        self.until = max(self.until, self.clock.now + 86400)
+        return 86400
+
+
+def test_a_shared_platform_stop_keeps_every_reader_and_robots_txt_off_the_site():
+    gate, clock, net = make({})
+    gate.share_hold(("example-wd.test",), Stop(clock, seconds=3600))
+    response = send(gate, net, "https://rli.wd1.example-wd.test/en-US/careers/job/1")
+    assert response.status_code == 429 and response.headers["X-ACE-Gate"] == "held"
+    # not a bot check of its own: a reader that keeps the stop must not count one
+    assert "cf-mitigated" not in response.headers
+    assert net.sent == []  # robots.txt was not asked either
+    assert send(gate, net, "https://other-site.test/jobs").status_code == 200
+    clock.now += 3601
+    assert send(gate, net, "https://rli.wd1.example-wd.test/en-US/careers/job/1").status_code == 200
+
+
+def test_a_bot_check_on_a_shared_site_is_written_into_that_stop():
+    gate, clock, net = answering([(429, {"cf-mitigated": "challenge"})])
+    stop = Stop(clock)
+    gate.share_hold(("example-wd.test",), stop)
+    send(gate, net, "https://tenant.wd5.example-wd.test/jobs")
+    assert stop.bot_checks == 1 and stop.remaining() == 86400
+    assert gate._held == {}  # kept once, where a restart finds it
+    again = send(gate, net, "https://tenant.wd5.example-wd.test/jobs")
+    assert again.headers["X-ACE-Gate"] == "held" and len(pages(net)) == 1
+
+
+def test_urllib_readers_respect_a_shared_stop_before_robots_txt():
+    gate, clock, net = make({})
+    gate.original = net
+    gate._own = object()
+    gate.share_hold(("example-wd.test",), Stop(clock, seconds=600))
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        polite._UrllibGate(gate).https_request(urllib.request.Request("https://acme.wd1.example-wd.test/x"))
+    assert refused.value.code == 429 and net.sent == []
+
+
+def test_a_request_that_waited_its_turn_does_not_go_after_a_slow_down():
+    gate, clock, net = answering([])
+    send(gate, net, "https://apply.example-ats.test/a")  # robots, then a; the next turn is a second away
+
+    def sleep_while_the_site_says_wait(seconds):
+        # the answer to a request sent earlier arrives while this one waits
+        gate.note_answer("apply.example-ats.test", 429, {"Retry-After": "3600"})
+        clock.sleep(seconds)
+
+    gate.sleep = sleep_while_the_site_says_wait
+    waited = send(gate, net, "https://apply.example-ats.test/b")
+    assert waited.status_code == 429 and waited.headers["X-ACE-Gate"] == "pace"
+    assert pages(net) == ["https://apply.example-ats.test/a"]
+
+
+def test_a_request_that_waited_its_turn_does_not_go_once_a_stop_began():
+    gate, clock, net = answering([])
+    stop = Stop(clock)
+    gate.share_hold(("example-wd.test",), stop)
+    send(gate, net, "https://tenant.wd5.example-wd.test/a")
+
+    def sleep_while_a_stop_begins(seconds):
+        stop.until = clock.now + 600
+        clock.sleep(seconds)
+
+    gate.sleep = sleep_while_a_stop_begins
+    waited = send(gate, net, "https://tenant.wd5.example-wd.test/b")
+    assert waited.headers["X-ACE-Gate"] == "held" and len(pages(net)) == 1
+
+
+def test_workdays_real_stop_object_works_as_a_shared_stop():
+    from backend.app.scheduling.holds import PlatformHold
+
+    gate, clock, net = answering([(429, {"cf-mitigated": "challenge"})])
+    hold = PlatformHold(clock=clock)
+    gate.share_hold(("example-wd.test",), hold)
+    send(gate, net, "https://tenant.wd5.example-wd.test/jobs")
+    assert hold.held() and hold.checks_in_row() == 1 and hold.lasting_until() is not None
+    assert send(gate, net, "https://tenant.wd5.example-wd.test/jobs").headers["X-ACE-Gate"] == "held"
+    clock.now += 86401
+    assert not hold.held()
+    assert send(gate, net, "https://tenant.wd5.example-wd.test/jobs").status_code == 200

@@ -338,7 +338,10 @@ def main(
     # second per site (backend/app/polite.py).
     from backend.app.polite import install as install_polite_gate
 
-    install_polite_gate()
+    # Workday's stop (a day after each bot check, kept through restarts) is the
+    # gate's too, so no reader in this process reaches a Workday site during it.
+    # Every Workday career site, as the gate counts sites (polite.site_of).
+    install_polite_gate().share_hold(("myworkdayjobs.com", "myworkdaysite.com"), HOLDS["workday"])
 
     settings = get_settings()
 

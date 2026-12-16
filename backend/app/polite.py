@@ -34,6 +34,17 @@ What every request now does, in this order, before it leaves:
    answers repeat; the next good answer ends the doubling. A bot check (a
    429 carrying ``cf-mitigated: challenge``) stops the site for a day.
 
+Shared stops (added 2026-12-16): a platform stop the scheduler keeps (Workday's
+day after a bot check, kept through restarts, and its short pauses after
+refusals) is shared with the gate for that platform's sites, so no reader in
+the process, robots.txt included, reaches the site while it lasts. On
+2026-12-16 a reader that does not ask Workday's stop itself wanted an RLI
+Workday page during the stop; the gate asked that host's robots.txt first and
+got a bot check. A bot check the gate sees on such a site is written into the
+shared stop, not kept apart. And a request that waited its turn looks again
+before it leaves: on 2026-12-16 three Workable requests already queued went
+out after Workable's "wait an hour".
+
 Content use (added 2026-12-15, Cloudflare's optional ``use`` field of the
 same Content-Signal line): ACE keeps a private copy of each posting and
 links back to it, which is ``use=reference``; ``use=immediate`` ("store and
@@ -266,6 +277,8 @@ class Gate:
     _said: dict[str, float] = field(default_factory=dict)
     _held: dict[str, float] = field(default_factory=dict)
     _slowed: dict[str, int] = field(default_factory=dict)
+    _paused_until: dict[str, float] = field(default_factory=dict)
+    _shared: dict[str, object] = field(default_factory=dict)
     wall_clock: Callable[[], float] = time.time
     # The unwrapped send and a transport of its own, for robots files asked on behalf of urllib readers.
     original: Original | None = None
@@ -399,17 +412,41 @@ class Gate:
         return Decision(True, delay=delay)
 
     # -- the wrapper ----------------------------------------------------------
+    def share_hold(self, sites, hold) -> None:
+        """Keep a platform's own stop for these sites (``hold.remaining()`` seconds, ``hold.stop_after_bot_check()``)."""
+
+        with self._lock:
+            for site in sites:
+                self._shared[site] = hold
+
+    def _shared_for(self, site: str) -> float:
+        hold = self._shared.get(site)
+        return float(hold.remaining()) if hold is not None else 0.0  # type: ignore[attr-defined]
+
+    def _not_now(self, request: httpx.Request, site: str) -> httpx.Response | None:
+        """The local answer for a site that must not be asked now, or None when it may be."""
+
+        if self._held_for(site):
+            return self._stopped(request, site)
+        shared = self._shared_for(site)
+        if shared:
+            # Not a bot check of its own: the platform's stop (or short pause) is already kept where it lives.
+            return _local(request, 429, "Platform stopped (ACE gate)", "held", {"Retry-After": str(int(shared) + 1)})
+        return None
+
     def handle(self, transport: httpx.HTTPTransport, request: httpx.Request, original: Original) -> httpx.Response:
         if self.exempt(request):
             return original(transport, request)
         self._identify(request)
         host = request.url.host or ""
         site = site_of(host)
-        if self._held_for(site):
-            return self._stopped(request, site)
+        stop = self._not_now(request, site)
+        if stop is not None:
+            return stop
         decision = self.decide(transport, original, request)
-        if self._held_for(site):  # its robots.txt answered with a bot check
-            return self._stopped(request, site)
+        stop = self._not_now(request, site)  # its robots.txt answered with a bot check
+        if stop is not None:
+            return stop
         if not decision.allowed:
             self._say(host, decision)
             if decision.kind == "robots-unreachable":
@@ -419,9 +456,21 @@ class Gate:
         if not self._wait_turn(site, decision.delay):
             return _local(request, 429, "Waiting for this site's turn (ACE gate)", "pace",
                           {"Retry-After": str(int(self.max_wait))})
+        # While it waited, the site may have said "slow down", a bot check or a stop may have begun.
+        stop = self._not_now(request, site)
+        if stop is not None:
+            return stop
+        paused = self._paused_for(site)
+        if paused:
+            return _local(request, 429, "Waiting for this site's turn (ACE gate)", "pace",
+                          {"Retry-After": str(int(paused) + 1)})
         response = original(transport, request)
         self.note_answer(host, response.status_code, response.headers)
         return response
+
+    def _paused_for(self, site: str) -> float:
+        with self._lock:
+            return max(0.0, self._paused_until.get(site, 0.0) - self.clock())
 
     def _stopped(self, request: httpx.Request, site: str) -> httpx.Response:
         # Marked as the bot check it stands for, so a reader that keeps its
@@ -441,9 +490,16 @@ class Gate:
 
         site = site_of(host)
         if (headers.get("cf-mitigated") or "").strip().lower() == "challenge":
-            with self._lock:
-                self._held[site] = self.clock() + BOT_CHECK_HOLD_SECONDS
-            logger.info("polite_bot_check host=%s site=%s held_seconds=%d", host, site, BOT_CHECK_HOLD_SECONDS)
+            shared = self._shared.get(site)
+            if shared is not None:
+                # Written into the platform's own stop, which a restart keeps (Workday's daily record).
+                seconds = int(shared.stop_after_bot_check())  # type: ignore[attr-defined]
+            else:
+                seconds = BOT_CHECK_HOLD_SECONDS
+                with self._lock:
+                    self._held[site] = self.clock() + BOT_CHECK_HOLD_SECONDS
+            logger.info("polite_bot_check host=%s site=%s held_seconds=%d shared=%s", host, site, seconds,
+                        "yes" if shared is not None else "no")
             return
         if status in SLOW_DOWN_STATUSES:
             asked = self._retry_after(headers.get("retry-after"))
@@ -454,6 +510,7 @@ class Gate:
                 pause = min(max(pause, self.min_gap), SLOW_DOWN_MAX_SECONDS)
                 now = self.clock()
                 self._next[site] = max(self._next.get(site, now), now + pause)
+                self._paused_until[site] = max(self._paused_until.get(site, 0.0), now + pause)
             logger.info("polite_slow_down host=%s site=%s status=%d pause_seconds=%d asked=%s",
                         host, site, status, pause, "yes" if asked is not None else "no")
         elif 200 <= status < 400 and self._slowed:
@@ -499,7 +556,8 @@ class Gate:
         if self.exempt(request):
             return Decision(True), dict(request.headers)
         self._identify(request)
-        if self._held_for(site_of(request.url.host or "")):
+        site = site_of(request.url.host or "")
+        if self._held_for(site) or self._shared_for(site):
             return Decision(False, "Stopped after a bot check.", "bot-check"), dict(request.headers)
         if self.original is None:
             self.original = httpx.HTTPTransport.handle_request
@@ -509,7 +567,11 @@ class Gate:
         if not decision.allowed:
             self._say(request.url.host or "", decision)
             return decision, dict(request.headers)
-        if not self._wait_turn(site_of(request.url.host or ""), decision.delay):
+        if not self._wait_turn(site, decision.delay):
+            return Decision(False, "Waiting for this site's turn.", "pace"), dict(request.headers)
+        if self._held_for(site) or self._shared_for(site):
+            return Decision(False, "Stopped after a bot check.", "bot-check"), dict(request.headers)
+        if self._paused_for(site):
             return Decision(False, "Waiting for this site's turn.", "pace"), dict(request.headers)
         return decision, dict(request.headers)
 
