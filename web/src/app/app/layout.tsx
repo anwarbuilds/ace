@@ -8,6 +8,7 @@ import { Sidebar } from "@/components/shell/Sidebar";
 import { MobileBar, Topbar } from "@/components/shell/Topbar";
 import { apiGetOr, authStatus, signInPath } from "@/lib/api";
 import { getPrefs, getPrevVisit } from "@/lib/prefs";
+import type { GmailHealth } from "@/lib/gmailHealth";
 import type { Answer, MarkCounts, SystemStatus } from "@/lib/types";
 
 const NO_MARKS: MarkCounts = {
@@ -27,13 +28,14 @@ const NO_MARKS: MarkCounts = {
 // refresh (a mark, or the two-minute live refresh). Only what every page
 // needs; each page loads its own data.
 export default async function AppLayout({ children }: LayoutProps<"/app">) {
-  const [status, prefs, prevVisit, system, marks, answers] = await Promise.all([
+  const [status, prefs, prevVisit, system, marks, answers, gmail] = await Promise.all([
     authStatus(),
     getPrefs(),
     getPrevVisit(),
     apiGetOr<SystemStatus | null>("/api/system", null),
     apiGetOr<MarkCounts>("/api/marks", NO_MARKS),
     apiGetOr<{ items: Answer[] }>("/api/answers", { items: [] }),
+    apiGetOr<GmailHealth | null>("/api/inbox/health", null),
   ]);
 
   // The server decides; this only saves a round of empty pages. The
@@ -58,7 +60,7 @@ export default async function AppLayout({ children }: LayoutProps<"/app">) {
       </a>
       <div className="shell">
         <Sidebar counts={counts} displayName={status?.display_name ?? null} email={status?.email ?? null}
-          avatarUpdatedAt={status?.avatar_updated_at ?? null} />
+          avatarUpdatedAt={status?.avatar_updated_at ?? null} gmail={gmail} />
         <div className="shell-main">
           <Topbar />
           {status === null ? (

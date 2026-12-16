@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { CompanyIdentity } from "@/components/CompanyIdentity";
 import { AddCompany } from "@/components/coverage/AddCompany";
 import { clean, shortDate } from "@/lib/format";
+import { gmailLine, type GmailHealth } from "@/lib/gmailHealth";
 import type {
   CapacityReport,
   CountGroup,
@@ -983,11 +984,35 @@ export function LeadsTab({ report, tz, state, q, offset }: { report: LeadsReport
   );
 }
 
+// INB-02 (and the start of OPS-03): is everything running? The scheduler from
+// the capacity box, and whether ace is reading Gmail by itself.
+function Running({ capacity, gmail, tz }: { capacity: CapacityReport | null; gmail: GmailHealth | null; tz: string }) {
+  const line = gmailLine(gmail, tz);
+  const gmailTone = gmail?.attention ? (gmail.tone === "warn" ? "warn" : "stop") : "ok";
+  return (
+    <section className="cov-card cov-running" aria-label="Is everything running?">
+      <div className="cov-running-row">
+        <b>Scheduler</b>
+        <span>{!capacity ? "Could not be checked just now." : capacity.keeping_up ? "Keeping up" : "Behind: some boards are read later than planned"}</span>
+      </div>
+      <div className={`cov-running-row cov-running-${gmailTone}`}>
+        <b>
+          {gmail?.attention ? <span className="cov-running-dot" role="img" aria-label="Needs attention" /> : null}
+          Gmail
+        </b>
+        <span>{line.text}</span>
+        {line.link ? <Link href="/app/applications/inbox">{line.link}</Link> : null}
+      </div>
+    </section>
+  );
+}
+
 export function SourcesTab({
   report,
   hosts,
   capacity,
   schedule,
+  gmail,
   tz,
   show,
   q,
@@ -997,6 +1022,7 @@ export function SourcesTab({
   hosts: HostsReport | null;
   capacity: CapacityReport | null;
   schedule: ScheduleReport | null;
+  gmail: GmailHealth | null;
   tz: string;
   show?: string;
   q?: string;
@@ -1017,6 +1043,8 @@ export function SourcesTab({
         <b>Which job boards does ace really read, and are they working?</b> A source is a company&rsquo;s job board that
         ace reads all day. New jobs from here go to Pulls and Opportunities.
       </p>
+
+      <Running capacity={capacity} gmail={gmail} tz={tz} />
 
       {!report ? (
         <p className="why">The list of boards could not be loaded just now. Refresh to try again.</p>

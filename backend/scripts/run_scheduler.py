@@ -31,6 +31,7 @@ from backend.app.config import (
 )
 from backend.app.coverage.cadence import (
     promote_productive_sources,
+    slow_unproductive_sources,
 )
 from backend.app.coverage.diagnosis import (
     diagnose,
@@ -106,6 +107,7 @@ from backend.scripts.register_network_boards import (
     known_boards,
     register as register_board,
 )
+from backend.app.scheduling.runtime import SINGLE_SITE_LIMITS
 from backend.app.scheduling import (
     SchedulerRuntime,
     SourceDefinition,
@@ -330,6 +332,16 @@ def main(
     configure_logging(
         level=args.log_level
     )
+
+    # Every request this process sends goes through the polite gate: one
+    # name, robots.txt and its Content Signals asked first, one request a
+    # second per site (backend/app/polite.py).
+    from backend.app.polite import install as install_polite_gate
+
+    # Workday's stop (a day after each bot check, kept through restarts) is the
+    # gate's too, so no reader in this process reaches a Workday site during it.
+    # Every Workday career site, as the gate counts sites (polite.site_of).
+    install_polite_gate().share_hold(("myworkdayjobs.com", "myworkdaysite.com"), HOLDS["workday"])
 
     settings = get_settings()
 
@@ -1134,6 +1146,26 @@ def main(
                 session
             )
 
+            slowed = slow_unproductive_sources(
+                session
+            )
+
+        for change in slowed:
+            LOGGER.info(
+                (
+                    "source_slowed "
+                    "company=%r source=%s/%s "
+                    "passing_roles=0 "
+                    "interval_seconds=%d->%d "
+                    "reason=found_automatically_no_passing_role"
+                ),
+                change.company_name,
+                change.source_type,
+                change.source_account,
+                change.old_interval,
+                change.new_interval,
+            )
+
         for promotion in promotions:
             LOGGER.info(
                 (
@@ -1233,6 +1265,32 @@ def main(
             HOLDS["workday"].checks_in_row(),
         )
 
+    # The polite gate's stops after a bot check on other sites survive a
+    # restart too, and a site that challenges again is left longer each time
+    # (2026-12-16: two sites were asked again within the hour after a release).
+    from backend.app import polite
+    from backend.app.scheduling.lasting_holds import SITE_PREFIX, site_holds
+
+    gate = polite.installed()
+
+    def record_site_hold(site: str, until: datetime, count: int) -> None:
+        with SessionLocal.begin() as session:
+            if not remember_hold(
+                session, SITE_PREFIX + site, until=until, now=datetime.now(timezone.utc), checks_in_row=count
+            ):
+                LOGGER.warning("polite_hold_not_recorded site=%s reason=no_daily_record", site)
+
+    if gate is not None:
+        gate.record_hold = record_site_hold
+        try:
+            with SessionLocal() as session:
+                kept = site_holds(session, now=datetime.now(timezone.utc))
+        except Exception:
+            LOGGER.exception("polite_holds_unreadable")
+            kept = {}
+        resumed = sum(gate.restore_hold(site, until, count) for site, (until, count) in kept.items())
+        LOGGER.info("polite_holds_resumed held=%d remembered=%d", resumed, len(kept))
+
     # Workday's paces climb only while Workday answers, up to this top: one
     # for its job API, one for its career sites' sitemaps and posting pages.
     WORKDAY_PACE.set_top(settings.scheduler_workday_pace_max)
@@ -1242,9 +1300,13 @@ def main(
         registry=registry,
         poller=poll_source,
         concurrency=settings.scheduler_workers,
-        platform_limits=(
-            settings.scheduler_platform_limit_map
-        ),
+        # One worker at a time on a platform that serves every board from
+        # one site (the polite gate's one request a second), then the
+        # configured limits.
+        platform_limits={
+            **SINGLE_SITE_LIMITS,
+            **settings.scheduler_platform_limit_map,
+        },
         # A Workday pause holds every reader in this process, sweeps too.
         holds=HOLDS,
         cycle_recorder=record_cycle,

@@ -4,6 +4,34 @@
 >
 > Read this when: you touch an adapter, the scheduler, conditional HTTP, retries, identity and diffing, or see a source misbehave.
 
+## Workday's few answers go to the boards worth most (2026-12-11 Pacific, Chat 11)
+
+Owner, 2026-12-11: "Yes, build both and release". PR #75, commit `958bde5`, scheduler only.
+
+- **What happened.** After each day's stop Workday answered 0 to 7 requests before its next bot check (December 6 to
+  11: 3, 2, 7, 4, 0, 1). A held turn was put off by its board's own interval, so at the stop's end the next boards due
+  were whichever fell next in line, mostly names starting with A; one answer in six went to a board with a matching role.
+  The first turn after a day was also a full read by the job API (several requests on one board). Each held turn logged
+  a traceback: about 2,950 an hour, half of the scheduler's 18 MB of log an hour, with no size limit.
+- **A held turn waits for the stop's end** (`scheduling/runtime.py`). A turn its platform's stop holds back is booked
+  for the stop's end (`PlatformHold.remaining()`), the same whole second for every board, and logs one line
+  (`source_poll_held`), no traceback. Each board is held once a stop instead of every 15 minutes or hour; held boards
+  still ask nothing in the capacity box.
+- **At the stop's end, worth first, then rotation** (`_due_sources`). In a priority lane the 15-minute boards (a role
+  that passes) go before the hourly ones, and among boards back from a stop the one longest without a good read goes
+  first, so each day's few answers reach different boards. Ordering by newest job would hand the answers to the same
+  boards every day.
+- **One request a board for an hour after a stop** (`scheduling/dispatcher.py`, `WORKDAY_FULL_AFTER_STOP`). Until
+  Workday has answered for an hour after a stop (`PlatformHold.free_for()`), each board is read by its sitemap and its
+  daily full read waits.
+- **The scheduler's log is limited** (`deploy/oracle/compose.yaml` and the release override): json-file, five files of
+  200 MB, about six days at about 10 MB an hour.
+- **Release** `workday-stop-order-20261212T0610Z`: scheduler live since 2026-12-12T06:22Z; all 1,191 Workday boards held
+  once at the start, none asked during the stop; log about 10 MB an hour; capacity keeping up. A board whose plan is
+  shortened during a stop is booked sooner by the registry reload and held once more (harmless).
+- **Lesson.** Measure where a platform's few answers go before asking for more of them: the order, not the number, was
+  the problem ACE could fix. Workday's speed comes back only when its bot check lifts.
+
 ## Workday priority: asked daily, signed requests, FreeHire's Workday postings (2026-12-06 Pacific)
 
 Owner, 2026-12-06: get Workday back to the speed ACE read it at, "our running priority until it is solved", by honest

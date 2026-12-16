@@ -43,7 +43,8 @@ from backend.app.coverage.identity import (
 from backend.app.coverage.companies import is_namesake
 
 
-USER_AGENT = "ACE-source-discovery/1.0"
+# One name for every request ACE makes (backend/app/polite.py); robots.txt groups are matched on "ace".
+from backend.app.polite import USER_AGENT  # noqa: E402
 
 TIMEOUT_SECONDS = 8.0
 

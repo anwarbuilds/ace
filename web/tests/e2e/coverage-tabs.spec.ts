@@ -183,7 +183,8 @@ test("Sources shows what stopped answering and which sites say no", async ({ pag
   await expect(boards.getByRole("row", { name: /Oakline Freight/ })).toContainText("Stopped answering");
   await expect(page.getByRole("heading", { name: /Stopped answering \(1\)/ })).toBeVisible();
   await expect(page.getByRole("heading", { name: /Sites that say no \(1\)/ })).toBeVisible();
-  await expect(page.getByText("ace still reads the boards it already read on these sites")).toBeVisible();
+  // Since 2026-12-15 every request asks robots.txt first, so a site that says no is not read (owner: comply).
+  await expect(page.getByText("ace has stopped reading these sites.")).toBeVisible();
   await expect(page.getByRole("row", { name: /careers\.oakhollow\.example/ })).toContainText("Robots file disallows");
   await expect(page.getByRole("row", { name: /Eightfold/ })).toContainText("not checked yet");
 });

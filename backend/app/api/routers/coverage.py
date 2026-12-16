@@ -13,7 +13,6 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import get_session
-from backend.app.config import get_settings
 from backend.app.coverage.accounting import counting_report
 from backend.app.coverage.capacity import capacity_report
 from backend.app.coverage.host_policy import hosts_report
@@ -103,7 +102,10 @@ def get_schedule(session: Session = Depends(get_session)) -> dict:
 def get_hosts(session: Session = Depends(get_session)) -> dict:
     """What each host says about being read, dated, grouped by platform."""
 
-    return hosts_report(session, enforcing=get_settings().host_policy_enforce, terms=TERMS)
+    # Every request goes through the polite gate, which asks robots.txt first
+    # and sends nothing it refuses (backend/app/polite.py, 2026-12-15), so a
+    # site that says no is no longer read, whatever HOST_POLICY_ENFORCE says.
+    return hosts_report(session, enforcing=True, terms=TERMS)
 
 
 @router.post("/api/sources/undo")

@@ -573,6 +573,10 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(application):
         from backend.app.db.session import SessionLocal, engine
+        from backend.app.polite import install as install_polite_gate
+        # What the API reads from other sites (a pasted job, the lead check,
+        # logos) goes through the same polite gate as the scheduler.
+        install_polite_gate()
         from backend.app.inbox.monitor import GmailMonitor
         from backend.app.api.routers.inbox import _settings_ready
         monitor = GmailMonitor(SessionLocal, engine) if get_settings().gmail_background_sync_enabled and _settings_ready() else None
