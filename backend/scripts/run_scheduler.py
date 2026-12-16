@@ -1265,6 +1265,32 @@ def main(
             HOLDS["workday"].checks_in_row(),
         )
 
+    # The polite gate's stops after a bot check on other sites survive a
+    # restart too, and a site that challenges again is left longer each time
+    # (2026-12-16: two sites were asked again within the hour after a release).
+    from backend.app import polite
+    from backend.app.scheduling.lasting_holds import SITE_PREFIX, site_holds
+
+    gate = polite.installed()
+
+    def record_site_hold(site: str, until: datetime, count: int) -> None:
+        with SessionLocal.begin() as session:
+            if not remember_hold(
+                session, SITE_PREFIX + site, until=until, now=datetime.now(timezone.utc), checks_in_row=count
+            ):
+                LOGGER.warning("polite_hold_not_recorded site=%s reason=no_daily_record", site)
+
+    if gate is not None:
+        gate.record_hold = record_site_hold
+        try:
+            with SessionLocal() as session:
+                kept = site_holds(session, now=datetime.now(timezone.utc))
+        except Exception:
+            LOGGER.exception("polite_holds_unreadable")
+            kept = {}
+        resumed = sum(gate.restore_hold(site, until, count) for site, (until, count) in kept.items())
+        LOGGER.info("polite_holds_resumed held=%d remembered=%d", resumed, len(kept))
+
     # Workday's paces climb only while Workday answers, up to this top: one
     # for its job API, one for its career sites' sitemaps and posting pages.
     WORKDAY_PACE.set_top(settings.scheduler_workday_pace_max)

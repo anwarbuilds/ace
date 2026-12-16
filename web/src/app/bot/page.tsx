@@ -44,8 +44,8 @@ export default function BotPage() {
         <strong>Refusals.</strong> A 401, 403, 405 or 429 answer makes it stop and wait, up to six hours. A 429 or
         503 answer also pauses every request to that whole site for as long as its <code>Retry-After</code> asks (up
         to an hour), or a minute when it gives no time, doubling while those answers repeat. A bot check stops all
-        reading on that site for a day. It never retries a bot check sooner and never uses proxies, other addresses
-        or a browser disguise.
+        reading on that site for at least a day, longer each time it happens again, and a restart keeps the stop. It
+        never retries a bot check sooner and never uses proxies, other addresses or a browser disguise.
       </p>
       <p>
         <strong>What it does with what it reads.</strong> It keeps a private copy of each posting (title, place, dates

@@ -114,3 +114,20 @@ def test_a_bot_check_starts_a_lasting_hold():
         stop_at_bot_check(hold)(response)
 
     assert hold.held() and len(written) == 1
+
+
+def test_site_stops_are_read_back_newest_first_with_their_counts(sessions):
+    from backend.app.scheduling.lasting_holds import SITE_PREFIX, site_holds
+
+    daily(sessions, date(2026, 11, 20))
+    daily(sessions, date(2026, 12, 1))
+    daily(sessions, date(2026, 12, 2))
+    with sessions.begin() as session:
+        remember_hold(session, SITE_PREFIX + "example-cf.test", until=NOW + timedelta(days=8), now=NOW, checks_in_row=4)
+        remember_hold(session, SITE_PREFIX + "ended.test", until=NOW - timedelta(hours=1), now=NOW, checks_in_row=2)
+        remember_hold(session, "workday", until=NOW + timedelta(days=1), now=NOW, checks_in_row=1)
+    with sessions() as session:
+        kept = site_holds(session, now=NOW)
+    assert kept == {"example-cf.test": (NOW + timedelta(days=8), 4), "ended.test": (NOW - timedelta(hours=1), 2)}
+    # Workday's own mark is not a site stop
+    assert "workday" not in kept

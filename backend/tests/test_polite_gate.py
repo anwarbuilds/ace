@@ -493,3 +493,59 @@ def test_workdays_real_stop_object_works_as_a_shared_stop():
     clock.now += 86401
     assert not hold.held()
     assert send(gate, net, "https://tenant.wd5.example-wd.test/jobs").status_code == 200
+
+
+# -- a site that challenges again is left longer, and its stop survives restarts (2026-12-16) -------------------
+
+def test_a_site_that_challenges_again_is_left_twice_as_long_up_to_30_days():
+    gate, clock, net = answering([(429, {"cf-mitigated": "challenge"})] * 8)
+    recorded = []
+    gate.record_hold = lambda site, until, checks: recorded.append((site, checks))
+    held = []
+    for _ in range(7):
+        send(gate, net, "https://www.example-cf.test/")
+        held.append(round(gate._held_for("example-cf.test") / 86400))
+        clock.now += gate._held_for("example-cf.test") + 1
+    assert held == [1, 2, 4, 8, 16, 30, 30]
+    assert recorded[:3] == [("example-cf.test", 1), ("example-cf.test", 2), ("example-cf.test", 3)]
+
+
+def test_a_bot_check_answering_a_request_sent_before_the_stop_is_not_counted_again():
+    gate, clock, net = answering([(429, {"cf-mitigated": "challenge"})])
+    send(gate, net, "https://www.example-cf.test/")
+    gate.note_answer("www.example-cf.test", 429, {"cf-mitigated": "challenge"})
+    assert gate._checks["example-cf.test"] == 1 and round(gate._held_for("example-cf.test")) == 86400
+
+
+def test_a_plain_answer_after_the_stop_resets_the_count_and_records_it():
+    gate, clock, net = answering([(429, {"cf-mitigated": "challenge"}), (200, {})])
+    recorded = []
+    gate.record_hold = lambda site, until, checks: recorded.append(checks)
+    send(gate, net, "https://www.example-cf.test/")
+    clock.now += 86401
+    assert send(gate, net, "https://www.example-cf.test/").status_code == 200
+    assert "example-cf.test" not in gate._checks and recorded == [1, 0]
+
+
+def test_a_stop_read_back_after_a_restart_holds_and_keeps_its_count():
+    from datetime import datetime, timedelta, timezone
+
+    gate, clock, net = answering([(429, {"cf-mitigated": "challenge"})])
+    now = datetime(2026, 12, 16, 3, 0, tzinfo=timezone.utc)
+    assert gate.restore_hold("example-cf.test", now + timedelta(hours=5), 2, now=now)
+    assert send(gate, net, "https://www.example-cf.test/").headers["X-ACE-Gate"] == "bot-check" and pages(net) == []
+    # an ended stop keeps only its count, so the next check doubles from it
+    assert not gate.restore_hold("other-cf.test", now - timedelta(hours=1), 3, now=now)
+    send(gate, net, "https://www.other-cf.test/")
+    assert gate._checks["other-cf.test"] == 4 and round(gate._held_for("other-cf.test") / 86400) == 8
+
+
+def test_a_failed_write_never_lifts_the_stop():
+    gate, clock, net = answering([(429, {"cf-mitigated": "challenge"})])
+
+    def broken(site, until, checks):
+        raise RuntimeError("database away")
+
+    gate.record_hold = broken
+    send(gate, net, "https://www.example-cf.test/")
+    assert gate._held_for("example-cf.test") > 0

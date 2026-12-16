@@ -32,7 +32,8 @@ What every request now does, in this order, before it leaves:
    nothing more goes to that whole site for as long as its Retry-After asks
    (at most an hour), or a minute when it names no time, doubling while the
    answers repeat; the next good answer ends the doubling. A bot check (a
-   429 carrying ``cf-mitigated: challenge``) stops the site for a day.
+   429 carrying ``cf-mitigated: challenge``) stops the site for a day, two
+   days the next time, doubling up to 30 days, and the stop survives restarts.
 
 Shared stops (added 2026-12-16): a platform stop the scheduler keeps (Workday's
 day after a bot check, kept through restarts, and its short pauses after
@@ -79,6 +80,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 from urllib.parse import urljoin, urlsplit
 
@@ -98,8 +100,13 @@ MIN_GAP_SECONDS = 1.0
 MAX_WAIT_SECONDS = 30.0
 
 # A bot check (Cloudflare's "cf-mitigated: challenge") stops every request to
-# that site for a day; it is never retried sooner.
+# that site for at least a day; it is never retried sooner.
 BOT_CHECK_HOLD_SECONDS = 24 * 3600
+# A site that challenges ACE again after its stop is left longer each time (a
+# day, two, four ... up to 30 days); Workday keeps its owner's daily retry in
+# its own shared stop. The stop and its count survive restarts when the
+# process records them (``Gate.record_hold``, the scheduler's daily record).
+BOT_CHECK_MAX_SECONDS = 30 * 24 * 3600
 
 # "Too many requests" (429) or "unavailable" (503): nothing more goes to that
 # site for as long as its Retry-After asks, at most an hour; a minute when it
@@ -279,6 +286,9 @@ class Gate:
     _slowed: dict[str, int] = field(default_factory=dict)
     _paused_until: dict[str, float] = field(default_factory=dict)
     _shared: dict[str, object] = field(default_factory=dict)
+    _checks: dict[str, int] = field(default_factory=dict)
+    # Where a site's stop is written down: (site, end on the wall clock, bot checks in a row). None: memory only.
+    record_hold: Callable[[str, datetime, int], None] | None = None
     wall_clock: Callable[[], float] = time.time
     # The unwrapped send and a transport of its own, for robots files asked on behalf of urllib readers.
     original: Original | None = None
@@ -494,12 +504,21 @@ class Gate:
             if shared is not None:
                 # Written into the platform's own stop, which a restart keeps (Workday's daily record).
                 seconds = int(shared.stop_after_bot_check())  # type: ignore[attr-defined]
+                checks = None
             else:
-                seconds = BOT_CHECK_HOLD_SECONDS
                 with self._lock:
-                    self._held[site] = self.clock() + BOT_CHECK_HOLD_SECONDS
-            logger.info("polite_bot_check host=%s site=%s held_seconds=%d shared=%s", host, site, seconds,
-                        "yes" if shared is not None else "no")
+                    now = self.clock()
+                    in_force = self._held.get(site, 0.0) > now
+                    # An answer to a request sent before the stop began is the same refusal: not counted again.
+                    checks = self._checks.get(site, 0) + (0 if in_force else 1)
+                    checks = max(1, checks)
+                    self._checks[site] = checks
+                    seconds = min(BOT_CHECK_HOLD_SECONDS * 2 ** min(checks - 1, 16), BOT_CHECK_MAX_SECONDS)
+                    self._held[site] = max(self._held.get(site, 0.0), now + seconds)
+                    seconds = int(self._held[site] - now)
+                self._record(site, seconds, checks)
+            logger.info("polite_bot_check host=%s site=%s held_seconds=%d shared=%s checks_in_row=%s", host, site,
+                        seconds, "yes" if shared is not None else "no", checks if checks is not None else "-")
             return
         if status in SLOW_DOWN_STATUSES:
             asked = self._retry_after(headers.get("retry-after"))
@@ -513,9 +532,34 @@ class Gate:
                 self._paused_until[site] = max(self._paused_until.get(site, 0.0), now + pause)
             logger.info("polite_slow_down host=%s site=%s status=%d pause_seconds=%d asked=%s",
                         host, site, status, pause, "yes" if asked is not None else "no")
-        elif 200 <= status < 400 and self._slowed:
+        elif 200 <= status < 400:
             with self._lock:
                 self._slowed.pop(site, None)
+                answered_after_stop = site in self._checks and self._held.get(site, 0.0) <= self.clock()
+                if answered_after_stop:
+                    self._checks.pop(site, None)
+            if answered_after_stop:
+                self._record(site, 0, 0)  # a plain answer: the next bot check is a day again
+
+    def _record(self, site: str, seconds: float, checks: int) -> None:
+        if self.record_hold is None:
+            return
+        try:
+            self.record_hold(site, datetime.now(timezone.utc) + timedelta(seconds=seconds), checks)
+        except Exception:  # The stop stands in memory even when it cannot be written down.
+            logger.warning("polite_hold_not_recorded site=%s", site, exc_info=True)
+
+    def restore_hold(self, site: str, until: datetime, checks: int, *, now: datetime | None = None) -> bool:
+        """A stop read back after a restart: held until ``until`` (wall clock); its count kept either way."""
+
+        left = (until - (now or datetime.now(timezone.utc))).total_seconds()
+        with self._lock:
+            if checks > 0:
+                self._checks[site] = max(self._checks.get(site, 0), int(checks))
+            if left <= 0:
+                return False
+            self._held[site] = max(self._held.get(site, 0.0), self.clock() + left)
+        return True
 
     def _retry_after(self, value: str | None) -> float | None:
         """Retry-After as seconds from now: a number of seconds or an HTTP date (RFC 9110 10.2.3)."""

@@ -101,3 +101,34 @@ def checks_in_row(session: Session, platform: str, *, now: datetime) -> int:
 
 
 __all__ = ["KEY", "checks_in_row", "lasting_hold", "remember_hold"]
+
+
+# The polite gate's own stops after a bot check on a site (backend/app/polite.py), kept under "site:<site>" in the
+# same marks so a restart does not ask a site that challenged ACE again within its stop (2026-12-16: apera.ai and
+# atom.com challenged ACE, a release restart forgot it, and both were asked again within the hour). A stop can last up
+# to 30 days, longer than the marks are looked back for platforms, so sites look back further.
+SITE_PREFIX = "site:"
+SITE_LOOK_BACK = timedelta(days=31)
+
+
+def site_holds(session: Session, *, now: datetime) -> dict[str, tuple[datetime, int]]:
+    """Each site's newest stop end and bot checks in a row from the recent daily records, ended stops included."""
+
+    since = (now - SITE_LOOK_BACK).date()
+    found: dict[str, tuple[datetime, int]] = {}
+    for summary in session.scalars(sa.select(RecallRunRecord.summary).where(RecallRunRecord.day >= since)):
+        for key, mark in ((summary or {}).get(KEY) or {}).items():
+            if not str(key).startswith(SITE_PREFIX):
+                continue
+            until = _until(mark)
+            if until is None:
+                continue
+            try:
+                checks = max(0, int(mark.get("checks_in_row", 1)))
+            except (TypeError, ValueError):
+                checks = 1
+            site = str(key)[len(SITE_PREFIX):]
+            held = found.get(site)
+            if held is None or until > held[0] or (until == held[0] and checks != held[1]):
+                found[site] = (until, checks)
+    return found
