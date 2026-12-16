@@ -130,6 +130,9 @@ def read_https(url: str, limit: int, deadline: float) -> Download:
             path += "?" + parsed.query
         connection.request("GET", path, headers=headers)
         response = connection.getresponse()
+        if gate is not None:
+            # A bot check stops the site for a day; 429 or 503 pauses it.
+            gate.note_answer(parsed.hostname or "", response.status, response.headers)
         if response.status in REFUSED:
             raise Refused(response.status)
         if response.getheader("Content-Encoding", "identity").lower() not in ("", "identity"):

@@ -28,6 +28,16 @@ What every request now does, in this order, before it leaves:
 4. At most one request a second to one site (its registrable domain, so
    every Workday career site counts as one site), slower when the site's
    robots.txt sets a Crawl-delay.
+5. When a site answers "too many requests" (429) or "unavailable" (503),
+   nothing more goes to that whole site for as long as its Retry-After asks
+   (at most an hour), or a minute when it names no time, doubling while the
+   answers repeat; the next good answer ends the doubling. A bot check (a
+   429 carrying ``cf-mitigated: challenge``) stops the site for a day.
+
+Content use (added 2026-12-15, Cloudflare's optional ``use`` field of the
+same Content-Signal line): ACE keeps a private copy of each posting and
+links back to it, which is ``use=reference``; ``use=immediate`` ("store and
+reuse nothing") is therefore a refusal too.
 
 A request robots.txt refuses never leaves: the reader gets a local 403
 marked ``X-ACE-Gate: robots`` (or ``content-signal``), which the scheduler
@@ -49,6 +59,7 @@ the start of the scheduler and of the API. Tests that use
 from __future__ import annotations
 
 import email.message
+import email.utils
 import io
 import logging
 import re
@@ -78,6 +89,13 @@ MAX_WAIT_SECONDS = 30.0
 # A bot check (Cloudflare's "cf-mitigated: challenge") stops every request to
 # that site for a day; it is never retried sooner.
 BOT_CHECK_HOLD_SECONDS = 24 * 3600
+
+# "Too many requests" (429) or "unavailable" (503): nothing more goes to that
+# site for as long as its Retry-After asks, at most an hour; a minute when it
+# names no time, doubling while such answers repeat.
+SLOW_DOWN_STATUSES = frozenset({429, 503})
+SLOW_DOWN_SECONDS = 60.0
+SLOW_DOWN_MAX_SECONDS = 3600.0
 
 ROBOTS_FRESH_SECONDS = 24 * 3600
 ROBOTS_STALE_LIMIT_SECONDS = 30 * 24 * 3600
@@ -247,6 +265,8 @@ class Gate:
     _next: dict[str, float] = field(default_factory=dict)
     _said: dict[str, float] = field(default_factory=dict)
     _held: dict[str, float] = field(default_factory=dict)
+    _slowed: dict[str, int] = field(default_factory=dict)
+    wall_clock: Callable[[], float] = time.time
     # The unwrapped send and a transport of its own, for robots files asked on behalf of urllib readers.
     original: Original | None = None
     _own: httpx.HTTPTransport | None = None
@@ -341,7 +361,7 @@ class Gate:
                 return _Robots(None, now, None, f"Its robots file did not answer ({type(exc).__name__}).")
             try:
                 status = response.status_code
-                self._note_bot_check(site_of(target.host or host), target.host or host, response)
+                self.note_answer(target.host or host, status, response.headers)
                 if 300 <= status < 400 and response.headers.get("location"):
                     url = urljoin(url, response.headers["location"])
                     continue
@@ -373,6 +393,8 @@ class Gate:
             return Decision(False, "Robots file disallows " + target.split("?", 1)[0] + ".", "robots")
         if rules.signal("search") == "no":
             return Decision(False, "Content-Signal search=no.", "content-signal")
+        if rules.signal("use") == "immediate":
+            return Decision(False, "Content-Signal use=immediate (ACE keeps a private copy).", "content-signal")
         delay = max(self.min_gap, rules.crawl_delay or 0.0)
         return Decision(True, delay=delay)
 
@@ -398,7 +420,7 @@ class Gate:
             return _local(request, 429, "Waiting for this site's turn (ACE gate)", "pace",
                           {"Retry-After": str(int(self.max_wait))})
         response = original(transport, request)
-        self._note_bot_check(site, host, response)
+        self.note_answer(host, response.status_code, response.headers)
         return response
 
     def _stopped(self, request: httpx.Request, site: str) -> httpx.Response:
@@ -414,12 +436,45 @@ class Gate:
             until = self._held.get(site, 0.0)
         return max(0.0, until - self.clock())
 
-    def _note_bot_check(self, site: str, host: str, response: httpx.Response) -> None:
-        if response.headers.get("cf-mitigated", "").strip().lower() != "challenge":
+    def note_answer(self, host: str, status: int, headers) -> None:
+        """What a site's answer asks of ACE: a day's stop after a bot check, a pause after 429 or 503."""
+
+        site = site_of(host)
+        if (headers.get("cf-mitigated") or "").strip().lower() == "challenge":
+            with self._lock:
+                self._held[site] = self.clock() + BOT_CHECK_HOLD_SECONDS
+            logger.info("polite_bot_check host=%s site=%s held_seconds=%d", host, site, BOT_CHECK_HOLD_SECONDS)
             return
-        with self._lock:
-            self._held[site] = self.clock() + BOT_CHECK_HOLD_SECONDS
-        logger.info("polite_bot_check host=%s site=%s held_seconds=%d", host, site, BOT_CHECK_HOLD_SECONDS)
+        if status in SLOW_DOWN_STATUSES:
+            asked = self._retry_after(headers.get("retry-after"))
+            with self._lock:
+                repeats = self._slowed.get(site, 0)
+                self._slowed[site] = repeats + 1
+                pause = asked if asked is not None else SLOW_DOWN_SECONDS * (2 ** min(repeats, 6))
+                pause = min(max(pause, self.min_gap), SLOW_DOWN_MAX_SECONDS)
+                now = self.clock()
+                self._next[site] = max(self._next.get(site, now), now + pause)
+            logger.info("polite_slow_down host=%s site=%s status=%d pause_seconds=%d asked=%s",
+                        host, site, status, pause, "yes" if asked is not None else "no")
+        elif 200 <= status < 400 and self._slowed:
+            with self._lock:
+                self._slowed.pop(site, None)
+
+    def _retry_after(self, value: str | None) -> float | None:
+        """Retry-After as seconds from now: a number of seconds or an HTTP date (RFC 9110 10.2.3)."""
+
+        if not value:
+            return None
+        value = value.strip()
+        if value.isdigit():
+            return float(value)
+        try:
+            when = email.utils.parsedate_to_datetime(value)
+        except (TypeError, ValueError):
+            return None
+        if when is None or when.tzinfo is None:
+            return None
+        return max(0.0, when.timestamp() - self.wall_clock())
 
     def _say(self, host: str, decision: Decision) -> None:
         """One log line per host and kind an hour."""
@@ -482,8 +537,16 @@ class _UrllibGate(urllib.request.BaseHandler):
                 req.headers.pop(name.capitalize(), None)
         return req
 
+    def _after(self, req: urllib.request.Request, response):
+        request = httpx.Request(req.get_method(), req.full_url, headers=dict(req.header_items()))
+        if not self._gate.exempt(request):
+            self._gate.note_answer(request.url.host or "", response.getcode() or 0, response.headers)
+        return response
+
     http_request = _before
     https_request = _before
+    http_response = _after
+    https_response = _after
 
 
 def _message(values: dict[str, str]):

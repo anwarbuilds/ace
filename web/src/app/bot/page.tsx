@@ -29,8 +29,10 @@ export default function BotPage() {
       <p>
         <strong>Content Signals.</strong> Its only use of what it reads is like search: a private list of postings
         shown to its one user with a link back to each posting. If a site&rsquo;s robots.txt says{" "}
-        <code>Content-Signal: search=no</code>, it does not read that site. It never puts what it reads into an AI
-        model and never trains one, so it needs neither <code>ai-input</code> nor <code>ai-train</code>.
+        <code>Content-Signal: search=no</code>, it does not read that site. Because it keeps a private copy, it also
+        does not read a site that says <code>use=immediate</code>; <code>use=reference</code> fits what it does. It
+        never puts what it reads into an AI model and never trains one, so it needs neither <code>ai-input</code> nor{" "}
+        <code>ai-train</code>.
       </p>
       <p>
         <strong>Request rate.</strong> At most one request a second to any one site, with all of a site&rsquo;s
@@ -39,9 +41,11 @@ export default function BotPage() {
         answers with a short &ldquo;not modified&rdquo;.
       </p>
       <p>
-        <strong>Refusals.</strong> A 401, 403, 405 or 429 answer makes it stop and wait, up to six hours. A bot check
-        stops all reading on that site for a day. It never retries a bot check sooner and never uses proxies, other
-        addresses or a browser disguise.
+        <strong>Refusals.</strong> A 401, 403, 405 or 429 answer makes it stop and wait, up to six hours. A 429 or
+        503 answer also pauses every request to that whole site for as long as its <code>Retry-After</code> asks (up
+        to an hour), or a minute when it gives no time, doubling while those answers repeat. A bot check stops all
+        reading on that site for a day. It never retries a bot check sooner and never uses proxies, other addresses
+        or a browser disguise.
       </p>
       <p>
         <strong>What it does with what it reads.</strong> It keeps a private copy of each posting (title, place, dates

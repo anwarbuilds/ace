@@ -561,11 +561,15 @@ def test_logo_reads_pass_the_polite_gate_with_the_one_honest_name(monkeypatch):
     from backend.app.branding import transport
 
     asked = []
+    answers = []
 
     class Gate:
         def check_url(self, method, url, headers):
             asked.append((method, url, dict(headers)))
             return polite.Decision(True), {**headers, "signature-agent": '"https://ace.example"'}
+
+        def note_answer(self, host, status, headers):
+            answers.append((host, status))
 
     sent = {}
 
@@ -579,9 +583,10 @@ def test_logo_reads_pass_the_polite_gate_with_the_one_honest_name(monkeypatch):
         def getresponse(self):
             class Response:
                 status = 200
+                headers = {"Content-Length": "3", "Content-Type": "image/png"}
 
                 def getheader(self, name, default=None):
-                    return {"Content-Length": "3", "Content-Type": "image/png"}.get(name, default)
+                    return self.headers.get(name, default)
 
                 def __init__(self):
                     self.left = [b"png", b""]
@@ -601,6 +606,8 @@ def test_logo_reads_pass_the_polite_gate_with_the_one_honest_name(monkeypatch):
     assert asked and asked[0][1] == ICON
     assert sent["User-Agent"] == polite.USER_AGENT == transport.USER_AGENT
     assert sent["signature-agent"] == '"https://ace.example"'
+    # The answer goes back to the gate, so a 429, 503 or bot check pauses the whole site.
+    assert answers == [("assets.future.example", 200)]
 
 
 def test_a_logo_the_gate_refuses_is_never_requested(monkeypatch):

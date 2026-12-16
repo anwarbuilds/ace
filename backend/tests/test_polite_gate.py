@@ -295,3 +295,104 @@ def test_a_bot_check_on_robots_txt_stops_the_site_and_readers_see_it_as_one():
     assert again.status_code == 429 and again.headers["cf-mitigated"] == "challenge"
     assert again.headers["X-ACE-Gate"] == "bot-check"
     assert pages(net) == [] and len(net.sent) == 1
+
+
+# -- content use and "slow down" answers (2026-12-15, after Cloudflare's review) --------------------------------
+
+def test_content_signal_use_immediate_is_a_refusal_because_ace_keeps_a_copy():
+    text = "User-Agent: *\nContent-signal: search=yes, ai-train=no, use=immediate\nAllow: /\n"
+    gate, _, net = make({"cf.example.test": (200, text, {})})
+    response = send(gate, net, "https://cf.example.test/careers/1")
+    assert response.status_code == 403 and response.headers["X-ACE-Gate"] == "content-signal"
+    assert pages(net) == []
+
+
+def test_cloudflares_managed_block_with_use_reference_allows_ace():
+    text = ("User-Agent: *\nContent-signal: search=yes, ai-train=no, use=reference\nAllow: /\n\n"
+            "User-agent: GPTBot\nDisallow: /\n\nUser-agent: CCBot\nDisallow: /\n")
+    gate, _, net = make({"cf.example.test": (200, text, {})})
+    assert send(gate, net, "https://cf.example.test/careers/1").status_code == 200
+
+
+class Answers(Net):
+    """Pages answer with the status and headers queued for them, then 200."""
+
+    def __init__(self, robots, queued):
+        super().__init__(robots)
+        self.queued = queued
+
+    def __call__(self, transport, request):
+        if request.url.path == "/robots.txt":
+            return super().__call__(transport, request)
+        self.sent.append(request)
+        status, headers = self.queued.pop(0) if self.queued else (200, {})
+        return httpx.Response(status, headers=headers, request=request)
+
+
+def answering(queued):
+    clock = Clock()
+    gate = Gate(clock=clock, sleep=clock.sleep, signer_factory=lambda: None, wall_clock=lambda: 1_800_000_000.0)
+    return gate, clock, Answers({}, queued)
+
+
+def test_too_many_requests_pauses_the_whole_site_for_as_long_as_it_asks():
+    gate, clock, net = answering([(429, {"Retry-After": "120"})])
+    assert send(gate, net, "https://api.example-ats.test/boards/a").status_code == 429
+    # another board on the same site does not go: a local "wait" answer instead
+    later = send(gate, net, "https://api.example-ats.test/boards/b")
+    assert later.status_code == 429 and later.headers["X-ACE-Gate"] == "pace"
+    assert pages(net) == ["https://api.example-ats.test/boards/a"]
+    # other sites are not held up
+    assert send(gate, net, "https://other-ats.test/boards/c").status_code == 200
+    clock.now += 121
+    assert send(gate, net, "https://api.example-ats.test/boards/b").status_code == 200
+    assert pages(net)[-1] == "https://api.example-ats.test/boards/b"
+
+
+def test_unavailable_without_a_time_pauses_a_minute_doubling_while_it_repeats():
+    gate, clock, net = answering([(503, {}), (503, {}), (200, {}), (503, {})])
+    site = "api.example-ats.test"
+    starts = []
+    for n in range(4):
+        before = clock.now
+        response = send(gate, net, f"https://{site}/boards/{n}")
+        while response.headers.get("X-ACE-Gate") == "pace":  # waited past the limit: try again later
+            clock.now += 30
+            response = send(gate, net, f"https://{site}/boards/{n}")
+        starts.append(round(clock.now - before))
+    # first 503 pauses 60 s, the second 120 s, a good answer ends the doubling, so the next 503 is a minute again
+    assert len(pages(net)) == 4
+    assert gate._next[site_of(site)] - clock.now == pytest.approx(60, abs=1)
+    assert starts[1] >= 60 and starts[2] >= 120
+
+
+def test_retry_after_as_a_date_counts_and_never_more_than_an_hour():
+    two_hours = "Fri, 15 Jan 2027 10:00:00 GMT"
+    gate, clock, net = answering([(429, {"Retry-After": two_hours})])
+    gate.wall_clock = lambda: polite.email.utils.parsedate_to_datetime(two_hours).timestamp() - 7200
+    send(gate, net, "https://api.example-ats.test/boards/a")
+    assert gate._next["example-ats.test"] - clock.now == pytest.approx(3600)
+    assert gate._retry_after("90") == 90 and gate._retry_after("soon") is None
+
+
+def test_a_bot_check_429_stops_for_a_day_not_a_minute():
+    gate, clock, net = answering([(429, {"cf-mitigated": "challenge", "Retry-After": "5"})])
+    send(gate, net, "https://tenant.example-wd.test/jobs")
+    clock.now += 3600
+    again = send(gate, net, "https://tenant.example-wd.test/jobs")
+    assert again.headers["X-ACE-Gate"] == "bot-check" and len(pages(net)) == 1
+
+
+def test_urllib_answers_reach_the_gate_too():
+    gate, clock, net = make({"probe.example.test": (404, "", {})})
+
+    class Response:
+        headers = polite._message({"Retry-After": "300"})
+
+        def getcode(self):
+            return 429
+
+    handler = polite._UrllibGate(gate)
+    request = urllib.request.Request("https://probe.example.test/open")
+    assert isinstance(handler.https_response(request, Response()), Response)
+    assert gate._next["example.test"] - clock.now == pytest.approx(300)
