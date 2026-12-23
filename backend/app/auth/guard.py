@@ -210,7 +210,10 @@ def require_auth(
     request: Request,
     session: Session = Depends(get_session),
 ) -> Principal | None:
-    path = request.url.path
+    # The path the router matched, never the one in request.url: that is
+    # rebuilt from the caller's Host header, so "Host: x/healthz?" once made
+    # a private route look public.
+    path = request.scope["path"]
 
     if not path.startswith("/api/") or path in PUBLIC:
         return None

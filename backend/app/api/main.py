@@ -632,7 +632,7 @@ def create_app() -> FastAPI:
             request
         )
 
-        if request.url.path.startswith(
+        if request.scope["path"].startswith(
             "/api/"
         ):
             _no_store(
