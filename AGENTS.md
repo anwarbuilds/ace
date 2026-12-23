@@ -5,8 +5,8 @@ Before changing this repository, read `ACE_NEXT_KNOWLEDGE.md` completely, then
 `docs/archive/ACE_NEXT_KNOWLEDGE-history.md`: search it when needed, never load it whole. Inspect status,
 branch history and current remote refs before editing.
 
-`main` in `anwarbuilds/ace` is canonical. `/home/ubuntu/Documents/ace-next` is a
-standalone clone with its own `.git`; do not recreate a dependency on the retired
+`main` in `anwarbuilds/ace` is canonical. The owner's Mac
+checkout `~/Workspace/Studio/ace` is a standalone clone with its own `.git`; do not recreate a dependency on the retired
 `~/Documents/ace` Git database. Read the current consolidation/recovery record
 before touching legacy artifacts. Dated incident records retain historical
 branch names and superseded instructions; the newest applicable record and
@@ -19,8 +19,9 @@ extension, backend, data, auth, discovery and application tracking.
 
 ACE never submits employer applications or marks them Applied after filling.
 Keep real answers, resumes, mail, screenshots and credentials out of public Git.
-New work follows `docs/requirements/2026-11-04-ace-requirements.md`: start at its
-section 13 and update its tracker and chat log before each chat ends. It stays out
+New work follows `docs/requirements/`: start at `section-13-rebuilt.md`, then the
+item rows in `2026-11-04-ace-requirements.md` (version 3; version 6 was lost), and
+update the rebuilt tracker and chat log before each chat ends. It stays out
 of Git by owner decision, because this repo is public.
 Do not claim a local test is production verification. Deployment, extension
 publication, migration, scheduler changes and destructive data operations need

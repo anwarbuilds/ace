@@ -4,6 +4,22 @@
 >
 > Read this when: you touch alert emails, freshness or Resend, or you start the sign-in work (read the authentication entry first).
 
+## The sign-in guard reads the matched path (2026-12-23)
+
+Problem: `require_auth` read `request.url.path`. Older Starlette rebuilt that address from the caller's Host header, so a
+crafted header sent straight to the API could make a private route look public. The live site refused it: the website
+drops the caller's Host and the API port is closed. Fix: the guard reads `request.scope["path"]`, what the router matched,
+and Starlette is updated. Test: `test_a_crafted_host_header_never_opens_a_private_route`. FastAPI now nests included
+routers, so `app.routes` misses most routes: list them with `iter_route_contexts`, as the anonymous-caller test does.
+Lesson: decide access from the value that chose the route, and give "every route" tests a realistic minimum count.
+
+## Gmail health is visible (INB-02, 2026-12-14)
+
+`backend/app/inbox/health.py` gives one answer from the connection's state, last good check and last error: a refused grant,
+no good check for 15 minutes, or temporary errors that keep coming. It shows as a sidebar dot on every page (asked every two
+minutes), a plain message in Inbox and a row on Coverage, Sources. When Google refused the grant only Reconnect is offered,
+because Resume cannot bring it back.
+
 ## Continuous Gmail checks and authenticated subdomain senders (2026-10-28)
 
 Inbox parser 11/API source `5109fcd` is live. A bounded API-lifespan monitor

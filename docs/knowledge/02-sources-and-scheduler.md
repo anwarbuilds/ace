@@ -4,6 +4,27 @@
 >
 > Read this when: you touch an adapter, the scheduler, conditional HTTP, retries, identity and diffing, or see a source misbehave.
 
+## The polite gate and NLx copies (2026-12-12 to 2026-12-15 Pacific, Chat 11; written up 2026-12-23 from the code and commits)
+
+- **Why the gate.** Cloudflare declined to list ACE as a verified bot, naming robots.txt compliance, Content Signals and
+  request rates. Measured then: robots.txt was asked only when a board was added, nothing read Content-Signal lines, nothing
+  limited how fast one site was asked, and ACE went by several names.
+- **What it does** (`backend/app/polite.py`, installed by the scheduler, the API and the registration script; urllib and logo
+  reads go through it too). One name linking to `/bot`, signed. The host's robots.txt first, kept a day: the `ace` group
+  else `*`, Crawl-delay, RFC 9309 for missing or unreachable files. Content-Signal `search=no` or `use=immediate` is a refusal.
+  At most one request a second per site, subdomains together. A 429 or 503 holds the whole site for its Retry-After (at most
+  an hour) or a minute, doubling. A bot check stops the site for 1, 2, 4, up to 30 days, kept in the daily record under
+  `site:<site>` and read back at start. A refused request never leaves and answers a local 403.
+- **Workday** keeps its own daily stop and shares it with the gate, so no request leaves during it, robots.txt included.
+- **Pace.** A platform that serves every board from one site takes one worker at a time. Boards ACE found by itself there that
+  never gave a passing role are read hourly until they do; the owner's own picks keep their cadence.
+- **NLx** (`backend/app/adapters/nlx_copies.py`, source `nlx`). The US National Labor Exchange's public search, hourly, today's
+  postings whole and closing nothing; once a day three days back in full, which closes copies no longer shown. Kept only when
+  the title could pass, ACE does not read that employer's own board now, and ACE does not hold the requisition (title only
+  when there is none). Links go to NLx's job page; never counted as coverage. A gateway error is asked again after 5 and 15
+  seconds, a refusal never.
+- **Lesson.** A request already waiting its turn must look again before it leaves: three left after a "wait an hour".
+
 ## Workday's few answers go to the boards worth most (2026-12-11 Pacific, Chat 11)
 
 Owner, 2026-12-11: "Yes, build both and release". PR #75, commit `958bde5`, scheduler only.

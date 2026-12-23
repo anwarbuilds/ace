@@ -23,8 +23,8 @@ fictional. Respect robots and refusals. No user-facing em dashes. Commit with
 the owner's configured identity, without co-author trailers. Keep replies short.
 
 Record results in global continuity, the handoff and relevant topic. New work follows
-the requirements file `docs/requirements/2026-11-04-ace-requirements.md`: start at its
-section 13 and update its tracker and chat log before each chat ends. Source
+`docs/requirements/` (private): start at `section-13-rebuilt.md`, then the item rows in
+`2026-11-04-ace-requirements.md`, and update the rebuilt tracker and chat log before each chat ends. Source
 pushes do not deploy. Deployment, publication, migration, scheduler changes and
 destructive data work need explicit approval for that operation. See the current
 handoff for exact runtime and CI limitations before making production claims.

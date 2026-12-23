@@ -48,9 +48,9 @@ npx playwright test tests/e2e/inbox-review.spec.ts tests/e2e/analytics-redesign.
 
 The dedicated [Inbox workflow](../../.github/workflows/inbox-intelligence-review.yml) retains focused hosted verification. Existing assertions and failure visibility must remain intact. Do not skip tests or weaken expectations to conceal baseline failures.
 
-## Owner laptop restriction
+## On the owner's Mac (since 2026-12-23)
 
-Do not run Chrome here until cooling is repaired. Earlier single-worker runs still caused shutdowns. Run heavy nonbrowser commands sequentially, at low priority and pinned to one CPU; Node DOM checks use a 256 MB heap. Hosted browser results and production HTTP/source checks are separate evidence.
+The old laptop's limits on Chrome and CPU no longer apply; the browser suites have not been tried on the Mac, so hosted CI remains their proof. Ports 3000, 5000 and 5432 belong to another project: use 8100 for the API and 3100 for the website, and set `DATABASE_URL='postgresql+psycopg://ace:ace@127.0.0.1:9/ace_test_placeholder'` for the backend tests. On macOS 14 cases in `test_scheduler_runtime.py` fail because `time.CLOCK_BOOTTIME` exists only on Linux; they pass in CI. Local results, hosted browser results and production checks are separate evidence.
 
 ## CI interpretation
 
