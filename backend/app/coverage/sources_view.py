@@ -39,6 +39,7 @@ _SITE_LABELS = {
     "workable": "Workable",
     "workable_feed": "Workable job file",
     "freehire": "FreeHire Workday copies",
+    "nlx": "NLx copies",
     "successfactors": "SuccessFactors",
     "bamboohr": "BambooHR",
     "icims": "iCIMS",

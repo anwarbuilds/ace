@@ -48,6 +48,7 @@ from backend.app.db.session import SessionLocal
 from backend.app.discovery.feed_links import (
     existing_board,
 )
+from backend.app.scheduling.lasting_holds import join_gate
 
 
 def fetch_text(
@@ -281,6 +282,9 @@ def register(
 
 def main() -> int:
     """Probe unreached companies and report what was found."""
+
+    # Every request goes through the polite gate and keeps ACE's shared stops.
+    join_gate(SessionLocal)
 
     parser = argparse.ArgumentParser()
 

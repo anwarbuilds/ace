@@ -11,10 +11,10 @@
     "check:dashes": "python3 ../scripts/no_user_facing_dashes.py",
     "test:extension-dom": "node tests/extension-review.test.mjs",
     "test:company-logos": "node tests/company-logos.test.mjs",
-    "test:inbox": "node --max-old-space-size=256 --test --test-concurrency=1 tests/inbox-review-render.test.mjs tests/inbox-reliability-dom.test.mjs tests/analytics-rejections-render.test.mjs tests/analytics-freshness-dom.test.mjs"
+    "test:inbox": "node --max-old-space-size=256 --test --test-concurrency=1 tests/inbox-review-render.test.mjs tests/inbox-reliability-dom.test.mjs tests/analytics-rejections-render.test.mjs tests/analytics-freshness-dom.test.mjs tests/gmail-health-dom.test.mjs"
   },
   "dependencies": {
-    "next": "16.4.2",
+    "next": "16.5.3",
     "react": "19.2.8",
     "react-dom": "19.2.8"
   },
@@ -25,8 +25,8 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.4.2",
-    "linkedom": "0.18.12",
+    "eslint-config-next": "16.5.3",
+    "linkedom": "0.18.15",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

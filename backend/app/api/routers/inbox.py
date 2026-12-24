@@ -36,6 +36,7 @@ from backend.app.inbox.company_outcomes import COMPANY_REASON, KIND as COMPANY_K
 from backend.app.inbox.filed_evidence import ACTION_KINDS, ACTION_PREFIX, DECISIONS as FILED_DECISIONS, REJECTION_PREFIX, UNVERIFIED_NOTE
 from backend.app.inbox import evidence_scope
 from backend.app.inbox.full_history import FullMailboxScan
+from backend.app.inbox.health import gmail_health
 from backend.app.inbox.postings import contextual_links, primary_link_text
 from backend.app.inbox.queue import (classification_expression, decision_expression, is_owner_receipt,
     projected_classification, projected_decision, projected_reason, workflow_expression, workflow_state)
@@ -112,13 +113,25 @@ def _public(conn: GmailConnectionRecord | None) -> dict:
         "automation_available": get_settings().gmail_auto_outcomes_allowed,
         "auto_rejections": get_settings().gmail_auto_rejections,
         "background_sync_enabled": get_settings().gmail_background_sync_enabled,
+        "health": _health(conn),
     }
+
+
+def _health(conn: GmailConnectionRecord | None) -> dict:
+    return gmail_health(conn, now=datetime.now(timezone.utc), configured=_settings_ready(),
+                        background=get_settings().gmail_background_sync_enabled)
 
 
 @router.get("/api/inbox/connection")
 def connection(request: Request, session: Session = Depends(get_session)) -> dict:
     owner = current_owner(request)
     return {"available": _settings_ready(), **_public(_connection(session, owner))}
+
+
+@router.get("/api/inbox/health")
+def health(request: Request, session: Session = Depends(get_session)) -> dict:
+    """Whether ACE is reading Gmail by itself (INB-02): the sidebar, Inbox and Coverage read this."""
+    return _health(_connection(session, current_owner(request)))
 
 
 @router.get("/api/inbox/google/start")

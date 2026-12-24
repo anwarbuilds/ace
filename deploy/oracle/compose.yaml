@@ -45,6 +45,13 @@ services:
       timeout: 30s
       start_period: 3m
       retries: 2
+    # Every read is logged: keep at most five files of 200 MB, about six days
+    # (2026-12-11: with no limit the log grew about half a gigabyte a day).
+    logging:
+      driver: json-file
+      options:
+        max-size: "200m"
+        max-file: "5"
 
   api:
     build:

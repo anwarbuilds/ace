@@ -4,6 +4,68 @@
 >
 > Read this when: you touch an adapter, the scheduler, conditional HTTP, retries, identity and diffing, or see a source misbehave.
 
+## The polite gate and NLx copies (2026-12-12 to 2026-12-15 Pacific, Chat 11; written up 2026-12-23 from the code and commits)
+
+- **Why the gate.** Cloudflare declined to list ACE as a verified bot, naming robots.txt compliance, Content Signals and
+  request rates. Measured then: robots.txt was asked only when a board was added, nothing read Content-Signal lines, nothing
+  limited how fast one site was asked, and ACE went by several names.
+- **What it does** (`backend/app/polite.py`, installed by the scheduler, the API and the registration script; urllib and logo
+  reads go through it too). One name linking to `/bot`, signed. The host's robots.txt first, kept a day: the `ace` group
+  else `*`, Crawl-delay, RFC 9309 for missing or unreachable files. Content-Signal `search=no` or `use=immediate` is a refusal.
+  At most one request a second per site, subdomains together. A 429 or 503 holds the whole site for its Retry-After (at most
+  an hour, a day from PR #75) or a minute, doubling. A bot check stops the site for 1, 2, 4, up to 30 days, kept in the daily record under
+  `site:<site>` and read back at start. A refused request never leaves and answers a local 403.
+- **Workday** keeps its own daily stop and shares it with the gate, so no request leaves during it, robots.txt included.
+- **Pace.** A platform that serves every board from one site takes one worker at a time. Boards ACE found by itself there that
+  never gave a passing role are read hourly until they do; the owner's own picks keep their cadence.
+- **NLx** (`backend/app/adapters/nlx_copies.py`, source `nlx`). The US National Labor Exchange's public search, hourly, today's
+  postings whole and closing nothing; once a day three days back in full, which closes copies no longer shown. Kept only when
+  the title could pass, ACE does not read that employer's own board now, and ACE does not hold the requisition (title only
+  when there is none). Links go to NLx's job page; never counted as coverage. A gateway error is asked again after 5 and 15
+  seconds, a refusal never.
+- **Lesson.** A request already waiting its turn must look again before it leaves: three left after a "wait an hour".
+- **Checked against `/bot`, sentence by sentence (2026-12-23, on PR #75, not live yet).** Cloudflare's rejection of December 15
+  named robots.txt, Content Signals and request rates; it judged ACE before the gate. Gaps found by fictional tests and closed:
+  a robots.txt starting with a byte order mark lost its first group, so its rules were not followed; a path spelled with other
+  percent-encoding than the rule was allowed; a robots.txt request already waiting its turn still left after a "wait" or a bot
+  check, and followed a redirect into a stopped site; a Retry-After over an hour was cut to an hour (now kept up to a day);
+  any request carrying a credential skipped the gate (none did; now only the owner's own account hosts do).
+- **One set of stops.** Each program has its own gate, and the API's (company logos) knew none of the scheduler's stops: it
+  could open a Workday page for a logo during Workday's daily stop. `share_stops` in `scheduling/lasting_holds.py` writes every
+  stop into the daily record and each program looks again every 15 seconds; `join_gate(SessionLocal)` does it for the API and
+  every script that reads sites (a test lists them). Pace and 429 pauses are still counted per program, and `/bot` says so.
+- **One robots.txt reader.** `probing.robots_allows` now uses the gate's `parse`.
+- **Keep `/bot` true.** It says no AI model reads postings. A feature that changes this must first honour
+  `Content-Signal: ai-input=no` and change the page and the Cloudflare submission.
+
+## Workday's few answers go to the boards worth most (2026-12-11 Pacific, Chat 11)
+
+Owner, 2026-12-11: "Yes, build both and release". PR #75, commit `958bde5`, scheduler only.
+
+- **What happened.** After each day's stop Workday answered 0 to 7 requests before its next bot check (December 6 to
+  11: 3, 2, 7, 4, 0, 1). A held turn was put off by its board's own interval, so at the stop's end the next boards due
+  were whichever fell next in line, mostly names starting with A; one answer in six went to a board with a matching role.
+  The first turn after a day was also a full read by the job API (several requests on one board). Each held turn logged
+  a traceback: about 2,950 an hour, half of the scheduler's 18 MB of log an hour, with no size limit.
+- **A held turn waits for the stop's end** (`scheduling/runtime.py`). A turn its platform's stop holds back is booked
+  for the stop's end (`PlatformHold.remaining()`), the same whole second for every board, and logs one line
+  (`source_poll_held`), no traceback. Each board is held once a stop instead of every 15 minutes or hour; held boards
+  still ask nothing in the capacity box.
+- **At the stop's end, worth first, then rotation** (`_due_sources`). In a priority lane the 15-minute boards (a role
+  that passes) go before the hourly ones, and among boards back from a stop the one longest without a good read goes
+  first, so each day's few answers reach different boards. Ordering by newest job would hand the answers to the same
+  boards every day.
+- **One request a board for an hour after a stop** (`scheduling/dispatcher.py`, `WORKDAY_FULL_AFTER_STOP`). Until
+  Workday has answered for an hour after a stop (`PlatformHold.free_for()`), each board is read by its sitemap and its
+  daily full read waits.
+- **The scheduler's log is limited** (`deploy/oracle/compose.yaml` and the release override): json-file, five files of
+  200 MB, about six days at about 10 MB an hour.
+- **Release** `workday-stop-order-20261212T0610Z`: scheduler live since 2026-12-12T06:22Z; all 1,191 Workday boards held
+  once at the start, none asked during the stop; log about 10 MB an hour; capacity keeping up. A board whose plan is
+  shortened during a stop is booked sooner by the registry reload and held once more (harmless).
+- **Lesson.** Measure where a platform's few answers go before asking for more of them: the order, not the number, was
+  the problem ACE could fix. Workday's speed comes back only when its bot check lifts.
+
 ## Workday priority: asked daily, signed requests, FreeHire's Workday postings (2026-12-06 Pacific)
 
 Owner, 2026-12-06: get Workday back to the speed ACE read it at, "our running priority until it is solved", by honest

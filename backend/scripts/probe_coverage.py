@@ -57,6 +57,7 @@ from backend.app.discovery.feed_links import (
     existing_board,
     staffing_reason,
 )
+from backend.app.scheduling.lasting_holds import join_gate
 from backend.app.scheduling.types import (
     SourceType,
 )
@@ -451,6 +452,9 @@ def record(
 
 def main() -> int:
     """Probe the curated list and report what is in the way."""
+
+    # Every request goes through the polite gate and keeps ACE's shared stops.
+    join_gate(SessionLocal)
 
     parser = argparse.ArgumentParser()
 

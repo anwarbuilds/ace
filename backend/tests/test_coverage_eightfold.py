@@ -342,7 +342,7 @@ def test_a_group_naming_this_agent_overrides_the_star_group() -> None:
         "User-agent: *\n"
         "Allow: /\n"
         "\n"
-        "User-agent: ACE-source-discovery\n"
+        "User-agent: ACE\n"
         "Disallow: /\n"
     )
 

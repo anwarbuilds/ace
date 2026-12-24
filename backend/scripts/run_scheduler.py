@@ -31,6 +31,7 @@ from backend.app.config import (
 )
 from backend.app.coverage.cadence import (
     promote_productive_sources,
+    slow_unproductive_sources,
 )
 from backend.app.coverage.diagnosis import (
     diagnose,
@@ -65,7 +66,7 @@ from backend.app.adapters.simplify import (
 from backend.app.adapters.workday import PACE as WORKDAY_PACE
 from backend.app.adapters.workday import PAGE_PACE as WORKDAY_PAGE_PACE
 from backend.app.scheduling.holds import HOLDS
-from backend.app.scheduling.lasting_holds import checks_in_row, lasting_hold, remember_hold
+from backend.app.scheduling.lasting_holds import WORKDAY_SITES, share_stops
 from backend.app.scheduling.pace_record import remember_pace
 from backend.app.discovery.feed_links import (
     BOARDS_PER_RUN,
@@ -106,6 +107,7 @@ from backend.scripts.register_network_boards import (
     known_boards,
     register as register_board,
 )
+from backend.app.scheduling.runtime import SINGLE_SITE_LIMITS
 from backend.app.scheduling import (
     SchedulerRuntime,
     SourceDefinition,
@@ -330,6 +332,15 @@ def main(
     configure_logging(
         level=args.log_level
     )
+
+    # Every request this process sends goes through the polite gate: one
+    # name, robots.txt and its Content Signals asked first, one request a
+    # second per site (backend/app/polite.py).
+    from backend.app.polite import install as install_polite_gate
+
+    # Workday's stop (a day after each bot check, kept through restarts) is the
+    # gate's too, so no reader in this process reaches a Workday site during it.
+    install_polite_gate().share_hold(WORKDAY_SITES, HOLDS["workday"])
 
     settings = get_settings()
 
@@ -1134,6 +1145,26 @@ def main(
                 session
             )
 
+            slowed = slow_unproductive_sources(
+                session
+            )
+
+        for change in slowed:
+            LOGGER.info(
+                (
+                    "source_slowed "
+                    "company=%r source=%s/%s "
+                    "passing_roles=0 "
+                    "interval_seconds=%d->%d "
+                    "reason=found_automatically_no_passing_role"
+                ),
+                change.company_name,
+                change.source_type,
+                change.source_account,
+                change.old_interval,
+                change.new_interval,
+            )
+
         for promotion in promotions:
             LOGGER.info(
                 (
@@ -1200,38 +1231,16 @@ def main(
                 recovery.diagnosis.outcome,
             )
 
-    # A Workday bot check's day is written down the moment it starts and read
-    # back here, so a restart never lifts it (owner, 2026-12-02).
-    def record_workday_hold(until: datetime, count: int) -> None:
-        with SessionLocal.begin() as session:
-            if not remember_hold(
-                session, "workday", until=until, now=datetime.now(timezone.utc), checks_in_row=count
-            ):
-                LOGGER.warning("workday_hold_not_recorded reason=no_daily_record")
+    # A bot check's stop, Workday's day (owner, 2026-12-02) and any other
+    # site's, is written down the moment it starts, read back here so a
+    # restart never lifts it, and shared with the API while both run.
+    from backend.app import polite
 
-    HOLDS["workday"].keep_lasting_with(record_workday_hold)
+    gate = polite.installed()
 
-    try:
-        with SessionLocal() as session:
-            held_until = lasting_hold(session, "workday", now=datetime.now(timezone.utc))
-            # Bot checks in a row double the next stop (owner, 2026-12-04).
-            HOLDS["workday"].resume_checks_in_row(
-                checks_in_row(session, "workday", now=datetime.now(timezone.utc))
-            )
-    except Exception:
-        # Not knowing must not start Workday early: the log says so, and the
-        # first bot check holds it again.
-        LOGGER.exception("workday_hold_unreadable")
-        held_until = None
-
-    if held_until is not None:
-        now = datetime.now(timezone.utc)
-        HOLDS["workday"].hold_lasting((held_until - now).total_seconds(), now=now, record=False)
-        LOGGER.info(
-            "workday_hold_resumed until=%s checks_in_row=%d",
-            held_until.isoformat(),
-            HOLDS["workday"].checks_in_row(),
-        )
+    if gate is not None:
+        in_force, remembered = share_stops(gate, HOLDS["workday"], SessionLocal)
+        LOGGER.info("polite_holds_resumed held=%d remembered=%d", in_force, remembered)
 
     # Workday's paces climb only while Workday answers, up to this top: one
     # for its job API, one for its career sites' sitemaps and posting pages.
@@ -1242,9 +1251,13 @@ def main(
         registry=registry,
         poller=poll_source,
         concurrency=settings.scheduler_workers,
-        platform_limits=(
-            settings.scheduler_platform_limit_map
-        ),
+        # One worker at a time on a platform that serves every board from
+        # one site (the polite gate's one request a second), then the
+        # configured limits.
+        platform_limits={
+            **SINGLE_SITE_LIMITS,
+            **settings.scheduler_platform_limit_map,
+        },
         # A Workday pause holds every reader in this process, sweeps too.
         holds=HOLDS,
         cycle_recorder=record_cycle,

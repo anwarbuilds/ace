@@ -31,7 +31,7 @@ from datetime import (
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from backend.app.coverage.host_policy import newly_refused
+from backend.app.coverage.host_policy import newly_refused, refused_hosts
 from backend.app.coverage.companies import (
     SOURCE_HOSTS,
     registration_interval,
@@ -88,6 +88,9 @@ class DarkSource:
     last_success_at: datetime | None
 
     dark_since: datetime
+
+    # Where the board is read, for the robots check.
+    source_host: str | None = None
 
 
 @dataclass(
@@ -189,6 +192,7 @@ def dark_sources(
                     else None
                 ),
                 dark_since=since,
+                source_host=record.source_host,
             )
         )
 
@@ -230,11 +234,26 @@ def recover_dark_sources(
 
     recoveries: list[Recovery] = []
 
+    refused = refused_hosts(
+        session,
+    )
+
     for dark in dark_sources(
         session,
         now=moment,
     ):
         if dark.source_type in NOT_MOVED_ON:
+            continue
+        # A board whose host's robots.txt refuses ACE is silent because ACE
+        # no longer asks it (backend/app/polite.py, 2026-12-15), not because
+        # it moved: it stays listed as refused and is never replaced.
+        if newly_refused(
+            session,
+            dark.source_type,
+            dark.source_account,
+            dark.source_host,
+            refused=refused,
+        ):
             continue
 
         diagnosis = diagnose(

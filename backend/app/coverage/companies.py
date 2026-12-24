@@ -637,6 +637,8 @@ MULTI_EMPLOYER_SOURCES: frozenset[str] = frozenset(
         "workable_feed",
         # FreeHire's Workday postings (owner, 2026-12-07): copies, never reach.
         "freehire",
+        # NLx's newest software postings (owner, 2026-12-12): copies, never reach.
+        "nlx",
     }
 )
 

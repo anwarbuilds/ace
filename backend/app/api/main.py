@@ -573,6 +573,11 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(application):
         from backend.app.db.session import SessionLocal, engine
+        from backend.app.scheduling.lasting_holds import join_gate
+        # What the API reads from other sites (company logos) goes through
+        # the same polite gate as the scheduler and keeps the same stops, so
+        # no logo is asked for on a site that stopped ACE, Workday included.
+        join_gate(SessionLocal)
         from backend.app.inbox.monitor import GmailMonitor
         from backend.app.api.routers.inbox import _settings_ready
         monitor = GmailMonitor(SessionLocal, engine) if get_settings().gmail_background_sync_enabled and _settings_ready() else None
@@ -628,7 +633,7 @@ def create_app() -> FastAPI:
             request
         )
 
-        if request.url.path.startswith(
+        if request.scope["path"].startswith(
             "/api/"
         ):
             _no_store(

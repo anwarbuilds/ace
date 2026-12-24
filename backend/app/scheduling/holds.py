@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 import logging
+import math
 import threading
 import time
 
@@ -176,6 +177,20 @@ class PlatformHold:
     def held(self) -> bool:
         with self._lock:
             return self._clock() < self._until
+
+    def remaining(self) -> float:
+        """Seconds until the hold ends, on this process's own clock; 0 when not held."""
+
+        with self._lock:
+            return max(0.0, self._until - self._clock())
+
+    def free_for(self) -> float:
+        """Seconds since the last hold ended: 0 while held, infinite if never held here."""
+
+        with self._lock:
+            if self._until <= 0.0:
+                return math.inf
+            return max(0.0, self._clock() - self._until)
 
     def check(
         self,

@@ -16,7 +16,7 @@ from datetime import (
 
 import pytest
 from PIL import Image
-from fastapi.routing import APIRoute
+from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 from sqlalchemy import (
     create_engine,
@@ -123,10 +123,10 @@ def test_inbox_is_owner_only_and_automation_is_off_without_a_grant(client) -> No
 
 
 def _private_routes(app):
-    for route in app.routes:
-        if not isinstance(route, APIRoute):
-            continue
-        if not route.path.startswith("/api/") or route.path in PUBLIC:
+    # app.routes holds each included router as one entry, so ask FastAPI for
+    # every route inside them too.
+    for route in iter_route_contexts(app.routes):
+        if not route.methods or not route.path.startswith("/api/") or route.path in PUBLIC:
             continue
         for method in route.methods:
             path = route.path.replace("{kind}", "work")
@@ -135,12 +135,22 @@ def _private_routes(app):
 
 def test_every_private_route_refuses_an_anonymous_caller(client) -> None:
     routes = list(_private_routes(client.app))
-    assert len(routes) > 20
+    assert len(routes) > 80
 
     for method, path in routes:
         response = client.request(method, path)
         assert response.status_code == 401, (method, path, response.text)
         assert response.json()["detail"]["reason"] == "signed_out"
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["x/healthz?", "x/healthz#", "x/api/auth/status?", "x/login?", "x/api/extension/pair#"],
+)
+def test_a_crafted_host_header_never_opens_a_private_route(client, host) -> None:
+    for path in ("/api/jobs", "/api/pulls", "/api/marks"):
+        response = client.get(path, headers={"Host": host})
+        assert response.status_code in (400, 401), (host, path)
 
 
 def test_health_and_sign_in_stay_reachable(client) -> None:

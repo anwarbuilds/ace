@@ -31,6 +31,7 @@ from backend.app.db.models import (
     JobSourceRecord,
 )
 from backend.app.db.session import SessionLocal
+from backend.app.scheduling.lasting_holds import join_gate
 
 
 def fetch(
@@ -67,6 +68,9 @@ def fetch(
 
 def main() -> int:
     """Print recall per list and overall."""
+
+    # Every request goes through the polite gate and keeps ACE's shared stops.
+    join_gate(SessionLocal)
 
     parser = argparse.ArgumentParser()
 

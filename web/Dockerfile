@@ -1,4 +1,4 @@
-FROM node:20-alpine AS build
+FROM node:22-alpine AS build
 
 ARG ACE_BUILD_SHA=unversioned
 ENV ACE_BUILD_SHA=$ACE_BUILD_SHA
@@ -15,7 +15,7 @@ RUN npm run build
 RUN npm prune --omit=dev
 
 
-FROM node:20-alpine AS runtime
+FROM node:22-alpine AS runtime
 
 ARG ACE_BUILD_SHA=unversioned
 ENV NODE_ENV=production

@@ -86,9 +86,10 @@ def test_an_unknown_state_filter_is_ignored_not_an_error(client) -> None:
     assert client.get("/api/coverage/leads", params={"state": "nonsense"}).json()["matched"] == 1
 
 
-def test_the_hosts_route_reports_verdicts_and_says_it_is_not_enforcing(client) -> None:
+def test_the_hosts_route_reports_verdicts_and_says_refusals_are_followed(client) -> None:
+    # The polite gate sends nothing robots.txt refuses (2026-12-15).
     body = client.get("/api/coverage/hosts").json()
-    assert body["enforcing"] is False
+    assert body["enforcing"] is True
     assert body["refused"] == 1
     assert body["refused_hosts"][0]["host"] == "closed.wd5.myworkdayjobs.example"
     assert body["groups"][0]["label"] == "Workday"
