@@ -49,7 +49,7 @@ def test_all_recognized_categories_are_visible_without_changing_confirmed_applic
     for field in ('total_submitted', 'submitted', 'statuses', 'positive', 'assessments', 'interviews',
                   'cohort', 'roles', 'timing', 'median_days', 'timing_sample', 'records', 'rejected_companies'):
         assert result[field] == baseline[field], field
-    assert db.get(JobMarkRecord, int(key.split(':')[1])).application_status == 'applied'
+    assert db.get(JobMarkRecord, (1, int(key.split(':')[1]))).application_status == 'applied'
     assert not list(db.scalars(select(Event)))
 
 
@@ -67,7 +67,7 @@ def test_recognized_history_is_independent_of_later_rejection_and_preserves_conf
     assert result['classified_email_evidence']['total'] == 3
     assert result['classified_email_evidence']['categories']['online_assessment'] == 1
     assert result['classified_email_evidence']['categories']['interview'] == 1
-    assert db.get(JobMarkRecord, int(key.split(':')[1])).application_status == 'rejected'
+    assert db.get(JobMarkRecord, (1, int(key.split(':')[1]))).application_status == 'rejected'
 
 
 def test_all_time_includes_email_before_first_application_but_finite_range_uses_receipt_date(db):

@@ -84,7 +84,7 @@ def test_company_evidence_counts_unique_emails_without_changing_any_application_
                   "has_outcome_evidence", "evidence", "cohort", "roles", "timing", "median_days", "timing_sample",
                   "rejected_companies", "rejection_summary", "records"):
         assert result[field] == baseline[field], field
-    assert db.get(JobMarkRecord, int(key.split(":")[1])).application_status == "applied"
+    assert db.get(JobMarkRecord, (1, int(key.split(":")[1]))).application_status == "applied"
 
 
 def test_company_evidence_undo_and_later_owner_filing_remove_only_active_evidence(db):

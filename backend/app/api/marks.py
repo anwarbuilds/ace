@@ -58,9 +58,8 @@ def get_mark(
 ) -> JobMarkRecord | None:
     """Return the stored mark for one job, if any."""
 
-    return session.get(
-        JobMarkRecord,
-        job_id,
+    return session.scalar(
+        select(JobMarkRecord).where(JobMarkRecord.job_id == job_id)
     )
 
 
@@ -119,9 +118,8 @@ def set_mark(
         )
     )
 
-    record = session.get(
-        JobMarkRecord,
-        job_id,
+    record = session.scalar(
+        select(JobMarkRecord).where(JobMarkRecord.job_id == job_id)
     )
 
     if record is None:

@@ -78,7 +78,7 @@ def test_committed_inbox_transaction_is_atomic_and_next_snapshot_is_current(isol
         writer.add(ApplicationEventRecord(application_key=key, kind="interview", actor="verified_automation",
             previous_status="applied", new_status="interviewing", occurred_at=stamp,
             gmail_message_id=message.id, reason="Fictional verified evidence", dedupe_key="fictional-atomic"))
-        mark = writer.get(JobMarkRecord, int(key.split(":")[1]))
+        mark = writer.get(JobMarkRecord, (1, int(key.split(":")[1])))
         mark.application_status = "interviewing"
         mark.status_changed_at = stamp
         writer.flush()

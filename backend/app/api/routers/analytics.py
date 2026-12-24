@@ -15,13 +15,14 @@ from typing import Annotated
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 import re
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import get_session
+from backend.app.db.ownership import act_for
 from backend.app.api.routers.inbox import _identities, _eligible_stale_query, PENDING
 from backend.app.inbox.queue import decision_expression, projected_classification, projected_decision
 from backend.app.inbox import evidence_scope
@@ -42,7 +43,10 @@ EMAIL_KINDS = ("application_confirmation", "rejection", "online_assessment", "in
 PASSIVE_EMAIL_KINDS = {"assessment_completed", "assessment_cancelled", "interview_cancelled", "status_update"}
 
 
-def analytics_session(session: Session = Depends(get_session, use_cache=False)) -> Iterator[Session]:
+def analytics_session(
+    session: Session = Depends(get_session, use_cache=False),
+    request: Request = None,  # type: ignore[assignment]
+) -> Iterator[Session]:
     """Use one committed snapshot across the report's dependent SELECTs.
 
     A separate session keeps authentication's heartbeat writes outside this
@@ -50,6 +54,10 @@ def analytics_session(session: Session = Depends(get_session, use_cache=False)) 
     fictional/demo reads; PostgreSQL enforces both isolation and read-only mode.
     Nothing changes the isolation of Inbox writers or other routes.
     """
+    # Sign-in ran on its own session, so this one is told the person too.
+    if request is not None:
+        act_for(session, request.state.person_id)
+
     if session.get_bind().dialect.name == "postgresql":
         session.connection(execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True})
     yield session

@@ -2053,7 +2053,9 @@ def create_app() -> FastAPI:
                 ),
             )
 
-        before = session.get(JobMarkRecord, job_id)
+        before = session.scalar(
+        select(JobMarkRecord).where(JobMarkRecord.job_id == job_id)
+    )
         before_status = before.application_status if before else None
         before_applied = before.applied_at if before else None
         record = set_mark(

@@ -28,7 +28,9 @@ def main():
         # Increasing recent submissions, older cohorts and varied real stages.
         for i, job in enumerate(jobs):
             stamp = now - timedelta(days=(i * 7) % 86, hours=i % 8)
-            mark = session.get(JobMarkRecord, job.id)
+            mark = session.scalar(
+        select(JobMarkRecord).where(JobMarkRecord.job_id == job.id)
+    )
             if mark is None:
                 mark = JobMarkRecord(job_id=job.id)
                 session.add(mark)

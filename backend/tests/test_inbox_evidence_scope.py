@@ -150,7 +150,7 @@ def test_analytics_display_timezone_cannot_move_absolute_owner_search_floor(data
 
 def test_email_all_time_starts_july_first_without_changing_application_cohort_dates_or_confirmed_stages(database):
     session, conn = database
-    target = session.get(JobMarkRecord, 2)
+    target = session.get(JobMarkRecord, (1, 2))
     target.applied_at = datetime(2026, 6, 1, tzinfo=timezone.utc)
     target.application_status = 'rejected'
     for index, (kind, stamp) in enumerate([('online_assessment', datetime(2026, 6, 10, tzinfo=timezone.utc)),

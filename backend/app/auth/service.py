@@ -43,6 +43,9 @@ from backend.app.db.models import (
 
 OWNER = "owner"
 
+# Someone the owner invited. Sees shared jobs and only their own data.
+MEMBER = "member"
+
 EXTENSION_SCOPE = "extension"
 
 EXTENSION_PREFIX = "ace_ext_"

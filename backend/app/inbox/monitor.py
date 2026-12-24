@@ -15,6 +15,7 @@ from sqlalchemy import select, text, update
 
 from backend.app.config import get_settings
 from backend.app.db.models import GmailConnectionRecord
+from backend.app.db.ownership import act_for
 from backend.app.inbox import gmail
 
 log = logging.getLogger(__name__)
@@ -59,6 +60,7 @@ def check_connections(sessions, *, stopping=lambda: False) -> float:
             conn = session.get(GmailConnectionRecord, connection_id)
             if not conn or conn.state != "ready" or not conn.encrypted_refresh_token:
                 continue
+            act_for(session, conn.owner_id)
             grant = bytes(conn.encrypted_refresh_token)
             try:
                 sync_once(session, conn, 0, should_stop=stopping)

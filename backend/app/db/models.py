@@ -41,6 +41,7 @@ from sqlalchemy.orm import (
 from sqlalchemy.types import JSON
 
 from backend.app.db.base import Base
+from backend.app.db.ownership import PrivateRow
 
 
 # PostgreSQL should use BIGINT for durable identifiers.
@@ -532,7 +533,7 @@ class JobEvaluationRecord(Base):
     )
 
 
-class ResumeRecord(Base):
+class ResumeRecord(PrivateRow, Base):
     """One uploaded resume.
 
     Only one resume is active at a time. History is retained so a score
@@ -593,7 +594,7 @@ class ResumeRecord(Base):
     )
 
 
-class JobResumeScoreRecord(Base):
+class JobResumeScoreRecord(PrivateRow, Base):
     """One posting scored against one resume.
 
     Derived data: it can be rebuilt from the resume and the job corpus,
@@ -785,7 +786,7 @@ class PollSessionRecord(Base):
         nullable=True,
     )
 
-class JobMarkRecord(Base):
+class JobMarkRecord(PrivateRow, Base):
     """One person's standing judgement about one job.
 
     Unlike evaluations and scores, these cannot be recomputed. They are
@@ -806,6 +807,10 @@ class JobMarkRecord(Base):
             ),
         ),
         Index(
+            "ix_job_marks_job_id",
+            "job_id",
+        ),
+        Index(
             "ix_job_marks_saved",
             "is_saved",
         ),
@@ -813,6 +818,13 @@ class JobMarkRecord(Base):
             "ix_job_marks_review_state",
             "review_state",
         ),
+    )
+
+    # Part of the key: two people may each mark the same job.
+    user_id: Mapped[int] = mapped_column(
+        Integer,
+        primary_key=True,
+        autoincrement=False,
     )
 
     job_id: Mapped[int] = mapped_column(
@@ -868,7 +880,7 @@ class JobMarkRecord(Base):
     )
 
 
-class ExternalApplicationRecord(Base):
+class ExternalApplicationRecord(PrivateRow, Base):
     """An application to a posting ACE never stored.
 
     ACE's corpus starts the day it began watching, so an application
@@ -885,6 +897,7 @@ class ExternalApplicationRecord(Base):
 
     __table_args__ = (
         UniqueConstraint(
+            "user_id",
             "match_key",
             name=(
                 "uq_external_applications_"
@@ -953,12 +966,12 @@ class ExternalApplicationRecord(Base):
     )
 
 
-class ApplicationEventRecord(Base):
+class ApplicationEventRecord(PrivateRow, Base):
     """Append-only evidence and corrections for an existing application."""
 
     __tablename__ = "application_events"
     __table_args__ = (
-        UniqueConstraint("dedupe_key", name="uq_application_events_dedupe"),
+        UniqueConstraint("user_id", "dedupe_key", name="uq_application_events_dedupe"),
         Index("ix_application_events_target", "application_key", "recorded_at"),
     )
 
@@ -997,7 +1010,7 @@ class GmailConnectionRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
-class GmailMessageRecord(Base):
+class GmailMessageRecord(PrivateRow, Base):
     """Minimum retained evidence; no raw email body or HTML is stored."""
 
     __tablename__ = "gmail_messages"
@@ -1048,7 +1061,7 @@ class CompanyPetitionReportRecord(Base):
     entity_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
 
 
-class ApplicationAnswerRecord(Base):
+class ApplicationAnswerRecord(PrivateRow, Base):
     """One answer the user gives on most application forms.
 
     Label and value are free-form because no fixed schema survives
@@ -1088,13 +1101,14 @@ class ApplicationAnswerRecord(Base):
     )
 
 
-class ExtensionAnswerMemoryRecord(Base):
+class ExtensionAnswerMemoryRecord(PrivateRow, Base):
     """Owner-approved reusable answers, separate from the legacy answer bank."""
 
     __tablename__ = "extension_answer_memory"
+    __table_args__ = (UniqueConstraint("user_id", "concept", name="uq_extension_answer_memory_concept"),)
 
     id: Mapped[int] = mapped_column(BIGINT_ID, primary_key=True, autoincrement=True)
-    concept: Mapped[str] = mapped_column(String(180), nullable=False, unique=True)
+    concept: Mapped[str] = mapped_column(String(180), nullable=False)
     question: Mapped[str] = mapped_column(Text, nullable=False)
     answer: Mapped[str] = mapped_column(Text, nullable=False)
     answer_type: Mapped[str] = mapped_column(String(24), nullable=False)
@@ -1105,7 +1119,7 @@ class ExtensionAnswerMemoryRecord(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class HistoryEntryRecord(Base):
+class HistoryEntryRecord(PrivateRow, Base):
     """One job or one degree, for the repeating blocks forms ask for.
 
     The answer bank cannot hold these. It is one value per question,
@@ -1868,7 +1882,7 @@ class LoginAttemptRecord(Base):
 # against its source.
 
 
-class ResumeDocumentRecord(Base):
+class ResumeDocumentRecord(PrivateRow, Base):
     """An uploaded resume or template file, kept exactly as uploaded."""
 
     __tablename__ = "resume_documents"
@@ -1899,7 +1913,7 @@ class ResumeDocumentRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
-class CareerFactRecord(Base):
+class CareerFactRecord(PrivateRow, Base):
     """One thing about the owner's career, with where it came from."""
 
     __tablename__ = "career_facts"
@@ -1949,7 +1963,7 @@ class CareerFactRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
-class CareerFactEventRecord(Base):
+class CareerFactEventRecord(PrivateRow, Base):
     """The audit trail: every change to a fact, by whom and from what."""
 
     __tablename__ = "career_fact_events"
@@ -1973,7 +1987,7 @@ class CareerFactEventRecord(Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
-class ResumeVersionRecord(Base):
+class ResumeVersionRecord(PrivateRow, Base):
     """A resume's wording: the master, or a version tailored to a job."""
 
     __tablename__ = "resume_versions"
@@ -2016,7 +2030,7 @@ class ResumeVersionRecord(Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
-class ResumeAssessmentRecord(Base):
+class ResumeAssessmentRecord(PrivateRow, Base):
     """One run of the checker, kept so versions can be compared over time."""
 
     __tablename__ = "resume_assessments"

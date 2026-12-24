@@ -82,6 +82,10 @@ from backend.app.runners.prefilter import (
 from backend.app.db.models import (
     SourceState,
 )
+from backend.app.db.ownership import (
+    act_for,
+    people_ids,
+)
 from backend.app.db.session import (
     SessionLocal,
 )
@@ -468,10 +472,18 @@ def main(
         # the pull is recorded and alerted, so the queue, the job page
         # and the email carry a match instead of "n/a". Uploads still
         # rescore the corpus; this keeps up with what arrives after.
-        with SessionLocal.begin() as session:
-            scored = score_unscored_jobs(
-                session
-            )
+        # Each person has their own active resume.
+        with SessionLocal() as session:
+            people = people_ids(session)
+
+        scored = 0
+
+        for person_id in people:
+            with SessionLocal.begin() as session:
+                act_for(session, person_id)
+                scored += score_unscored_jobs(
+                    session
+                )
 
         if scored:
             LOGGER.info(

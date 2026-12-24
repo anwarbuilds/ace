@@ -36,6 +36,10 @@ from backend.app.auth.crypto import (
     same,
 )
 from backend.app.config import get_settings
+from backend.app.db.ownership import (
+    act_for,
+    owner_id,
+)
 from backend.app.db.models import (
     ApiTokenRecord,
     AuthSessionRecord,
@@ -80,6 +84,40 @@ EXTENSION_PATHS = frozenset(
         "/api/extension/memory",
     }
 )
+
+
+# What an invited person may reach: shared jobs and their own data. A list
+# of what is allowed, so a route added later stays with the owner until it
+# is added here. Left out on purpose: sources and coverage (they change what
+# ACE reads for everyone), system, and Inbox (Gmail for others comes last).
+MEMBER_PATHS = (
+    "/api/jobs",
+    "/api/stats",
+    "/api/sessions",
+    "/api/resume",
+    "/api/applications",
+    "/api/answers",
+    "/api/extension",
+    "/api/history",
+    "/api/marks",
+    "/api/facets",
+    "/api/analytics",
+    "/api/auth",
+    "/api/company-logo",
+    "/api/company-intelligence",
+    "/api/companies",
+    "/api/dashboard",
+    "/api/export.json",
+    "/api/pulls",
+    "/api/studio",
+)
+
+
+def _member_may(path: str) -> bool:
+    return any(
+        path == allowed or path.startswith(allowed + "/")
+        for allowed in MEMBER_PATHS
+    )
 
 
 @dataclass(frozen=True)
@@ -224,6 +262,7 @@ def require_auth(
         if is_local_request(request):
             principal = Principal(kind="local")
             request.state.principal = principal
+            _limit_to(request, session, owner_id(session))
             return principal
 
         raise _refuse(
@@ -243,8 +282,11 @@ def require_auth(
             )
         raise _refuse(401, "signed_out", "Sign in to ace.")
 
-    if principal.user is None or principal.user.role != service.OWNER:
+    if principal.user is None or principal.user.role not in (service.OWNER, service.MEMBER):
         raise _refuse(403, "not_owner", "This account cannot read ace.")
+
+    if principal.user.role == service.MEMBER and not _member_may(path):
+        raise _refuse(403, "owner_only", "Only the owner of this ace can open this.")
 
     if principal.kind == "token":
         memory_write = (
@@ -271,11 +313,20 @@ def require_auth(
             )
 
     request.state.principal = principal
+    _limit_to(request, session, principal.user.id)
     return principal
 
 
+def _limit_to(request: Request, session: Session, user_id: int) -> None:
+    """From here on this request sees one person's private rows only."""
+
+    request.state.person_id = user_id
+    act_for(session, user_id)
+
+
 def current_owner(request: Request) -> UserRecord:
-    """For routes that act on the account itself (sessions, pairing)."""
+    """The signed-in person, owner or invited, for routes that act on the
+    account itself (sessions, pairing)."""
 
     principal: Principal | None = getattr(request.state, "principal", None)
 

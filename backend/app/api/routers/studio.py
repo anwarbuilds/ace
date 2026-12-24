@@ -231,6 +231,8 @@ def create_version(body: VersionBody, session: Session = Depends(get_session)) -
     """A corrected copy: the owner fixes what extraction got wrong."""
 
     parent = session.get(ResumeVersionRecord, body.parent_id) if body.parent_id else None
+    if body.parent_id and parent is None:
+        raise HTTPException(status_code=404, detail="No such resume version.")
     try:
         version = service.create_version(
             session, label=body.label or (parent.label + ", corrected" if parent else "Resume"),

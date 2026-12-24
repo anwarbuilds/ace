@@ -124,7 +124,7 @@ def test_unverified_sender_meaning_is_filed_explicitly_without_any_application_o
 
 def test_old_interview_is_visible_without_reopening_a_rejected_application(database):
     session, conn = database
-    target = session.get(JobMarkRecord, 2)
+    target = session.get(JobMarkRecord, (1, 2))
     target.application_status = 'rejected'
     target.status_changed_at = NOW
     session.commit()

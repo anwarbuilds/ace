@@ -503,10 +503,7 @@ def test_import_records_the_date_from_the_file(
             now=NOW,
         )
 
-        mark = session.get(
-            JobMarkRecord,
-            job.id,
-        )
+        mark = session.get(JobMarkRecord, (1, job.id))
 
         assert (
             mark.applied_at.date()
@@ -546,10 +543,7 @@ def test_a_row_without_a_date_is_still_recorded(
             now=NOW,
         )
 
-        assert session.get(
-            JobMarkRecord,
-            job.id,
-        ).applied_at is not None
+        assert session.get(JobMarkRecord, (1, job.id)).applied_at is not None
 
 
 def test_import_is_repeatable(
@@ -626,10 +620,7 @@ def test_import_does_not_disturb_other_marks(
             now=NOW,
         )
 
-        mark = session.get(
-            JobMarkRecord,
-            job.id,
-        )
+        mark = session.get(JobMarkRecord, (1, job.id))
 
         assert mark.is_saved
 
@@ -748,10 +739,7 @@ def test_importing_a_status_records_it(
             now=NOW,
         )
 
-        mark = session.get(
-            JobMarkRecord,
-            job.id,
-        )
+        mark = session.get(JobMarkRecord, (1, job.id))
 
         assert (
             mark.application_status
@@ -804,10 +792,7 @@ def test_re_importing_moves_a_status_forward(
             now=NOW,
         )
 
-        mark = session.get(
-            JobMarkRecord,
-            job.id,
-        )
+        mark = session.get(JobMarkRecord, (1, job.id))
 
         assert (
             mark.application_status

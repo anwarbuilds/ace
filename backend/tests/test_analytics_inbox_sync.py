@@ -98,7 +98,7 @@ def test_new_recognition_and_verified_stage_use_distinct_counts(pipeline, kind, 
     assert after["classified_email_evidence"]["categories"][kind] == after["email_total"] == 1
     assert after["classified_email_evidence"]["linked_messages"] == int(verified)
     assert after["classified_email_evidence"]["unlinked_messages"] == int(not verified)
-    assert db.get(JobMarkRecord, int(key.split(":")[1])).application_status == (status if verified else "applied")
+    assert db.get(JobMarkRecord, (1, int(key.split(":")[1]))).application_status == (status if verified else "applied")
     assert after["positive"] == int(verified and kind != "rejection")
     assert after["evidence"]["rejected"] == int(verified and kind == "rejection")
     assert after["assessments"] == int(verified and kind == "online_assessment")
@@ -140,7 +140,7 @@ def test_conversational_invitation_receipt_history_survives_later_rejection_with
     all_time = read(db, email_kind="interview")
     assert all_time["email_records"][0]["id"] == invite.id
     assert all_time["interviews"] == 0 and all_time["evidence"]["rejected"] == 1
-    assert db.get(JobMarkRecord, int(key.split(":")[1])).application_status == "rejected"
+    assert db.get(JobMarkRecord, (1, int(key.split(":")[1]))).application_status == "rejected"
     for days in ("14", "30", "90", "all"):
         report = read(db, days=days, email_kind="interview")
         assert report["email_total"] == int(days in {"90", "all"})
@@ -254,7 +254,7 @@ def test_undo_and_reassignment_remove_only_superseded_effective_outcome(pipeline
     report = read(db, evidence="rejection", email_kind="rejection")
     assert report["record_total"] == report["email_total"] == 1
     assert report["records"][0]["key"] == report["email_records"][0]["application_key"] == other
-    assert db.get(JobMarkRecord, int(first.split(":")[1])).application_status == "applied"
+    assert db.get(JobMarkRecord, (1, int(first.split(":")[1]))).application_status == "applied"
 
 
 @pytest.mark.parametrize("invalidation", ["meaning", "target", "unverified", "refiling"])
@@ -279,7 +279,7 @@ def test_current_effective_evidence_invalidates_email_stage_without_status_fallb
     assert db.scalar(select(func.count()).select_from(Event)) == 2
     # A later explicit owner status still supplies the established legacy
     # fallback; invalidation cannot erase independently recorded owner work.
-    mark = db.get(JobMarkRecord, int(key.split(":")[1]))
+    mark = db.get(JobMarkRecord, (1, int(key.split(":")[1])))
     mark.status_changed_at = datetime.now(timezone.utc)+timedelta(seconds=1)
     db.commit()
     assert read(db)["interviews"] == 1

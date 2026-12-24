@@ -96,7 +96,7 @@ def test_week_is_local_monday_to_sunday_and_independent_of_selected_range(db):
 
 def test_timezone_boundary_not_utc_date(db):
     key=app(db,1,age=0)
-    mark=db.get(JobMarkRecord,int(key.split(":")[1]));mark.applied_at=datetime(2026,10,25,1,tzinfo=timezone.utc)
+    mark=db.get(JobMarkRecord, (1, int(key.split(":")[1])));mark.applied_at=datetime(2026,10,25,1,tzinfo=timezone.utc)
     d=read(db)
     assert {r["date"]:r["count"] for r in d["daily"]}["2026-10-24"]==1
     assert d["week"][-1]["count"]==0
