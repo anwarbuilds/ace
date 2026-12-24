@@ -172,14 +172,18 @@ def test_api_lifespan_starts_and_stops_only_the_configured_gmail_monitor(monkeyp
         def stop(self):calls.append('stopped')
     monkeypatch.setattr(module,'GmailMonitor',Worker)
     import backend.app.polite as polite
-    gate=[]
-    monkeypatch.setattr(polite,'install',lambda *a,**k:gate.append('installed'))
+    from backend.app.scheduling import holds
+    gate=polite.Gate()
+    monkeypatch.setattr(polite,'install',lambda *a,**k:gate)
+    monkeypatch.setitem(holds.HOLDS,'workday',holds.PlatformHold())
     app=create_app()
     async def use():
         async with app.router.lifespan_context(app):
             assert calls==['started'] and app.state.gmail_monitor is not None
     asyncio.run(use())
-    assert calls==['started','stopped'] and gate==['installed']
+    # The gate is on and keeps the scheduler's stops, Workday's included.
+    assert calls==['started','stopped'] and gate.read_stops and gate.record_hold
+    assert gate._shared['myworkdayjobs.com'] is holds.HOLDS['workday']
     get_settings.cache_clear()
 
 

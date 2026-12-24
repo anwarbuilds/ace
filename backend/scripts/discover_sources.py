@@ -33,6 +33,7 @@ from backend.app.scheduling import (
     SqlAlchemySourceCatalogRepository,
     build_default_source_dispatcher,
 )
+from backend.app.scheduling.lasting_holds import join_gate
 
 
 def _parse_args() -> argparse.Namespace:
@@ -268,6 +269,9 @@ def _apply(
 
 def main() -> None:
     args = _parse_args()
+
+    # Every request goes through the polite gate and keeps ACE's shared stops.
+    join_gate(SessionLocal)
 
     provider = (
         PublicJobFeedProvider(

@@ -213,6 +213,11 @@ def main() -> int:
     imp.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     if args.step == "collect":
+        from backend.app.db.session import SessionLocal
+        from backend.app.scheduling.lasting_holds import join_gate
+
+        # Every request goes through the polite gate and keeps ACE's shared stops.
+        join_gate(SessionLocal)
         data = collect()
         args.out.write_text(json.dumps(data, indent=1))
         print(json.dumps({"networks": data["networks"], "companies": len(data["companies"])}))

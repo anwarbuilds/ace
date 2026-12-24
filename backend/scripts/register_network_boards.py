@@ -465,13 +465,14 @@ def main(
     argv: Sequence[str] | None = None,
 ) -> int:
     from backend.app.db.session import SessionLocal
-    from backend.app.polite import install as install_polite_gate
+    from backend.app.scheduling.lasting_holds import join_gate
     from backend.app.scheduling.dispatcher import (
         build_default_source_dispatcher,
     )
 
-    # Its reads go through the same polite gate as the scheduler's.
-    install_polite_gate()
+    # Its reads go through the same polite gate as the scheduler's and keep
+    # the same stops.
+    join_gate(SessionLocal)
 
     parser = argparse.ArgumentParser()
 

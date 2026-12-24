@@ -220,12 +220,19 @@ def test_a_turn_too_far_off_is_not_waited_for():
 def test_owner_calls_with_credentials_and_ace_itself_pass_untouched():
     gate, clock, net = make({})
     send(gate, net, "https://gmail.googleapis.com/gmail/v1/users/me/messages", headers={"Authorization": "Bearer x"})
-    send(gate, net, "https://api.example-mail.test/emails", method="POST", headers={"Authorization": "Bearer y"})
+    send(gate, net, "https://api.resend.com/emails", method="POST", headers={"Authorization": "Bearer y"})
     send(gate, net, "http://127.0.0.1:8000/api/bot/key-directory")
     send(gate, net, "https://ace.opik.net/healthz")
     assert all(r.url.path != "/robots.txt" for r in net.sent)
     assert clock.slept == []
     assert "ace" not in net.sent[0].headers.get("User-Agent", "").lower()
+
+
+def test_a_credential_never_lets_a_reader_past_robots():
+    for name in ("Authorization", "X-Api-Key"):
+        gate, _, net = make({"api.example-jobs.test": (200, "User-agent: *\nDisallow: /\n", {})})
+        refused = send(gate, net, "https://api.example-jobs.test/jobs", headers={name: "made-up"})
+        assert refused.headers["X-ACE-Gate"] == "robots" and pages(net) == []
 
 
 def test_every_request_is_signed_when_a_key_is_set():
@@ -366,12 +373,14 @@ def test_unavailable_without_a_time_pauses_a_minute_doubling_while_it_repeats():
     assert starts[1] >= 60 and starts[2] >= 120
 
 
-def test_retry_after_as_a_date_counts_and_never_more_than_an_hour():
+def test_retry_after_as_a_date_counts_and_is_kept_whole_up_to_a_day():
     two_hours = "Fri, 15 Jan 2027 10:00:00 GMT"
     gate, clock, net = answering([(429, {"Retry-After": two_hours})])
     gate.wall_clock = lambda: polite.email.utils.parsedate_to_datetime(two_hours).timestamp() - 7200
     send(gate, net, "https://api.example-ats.test/boards/a")
-    assert gate._next["example-ats.test"] - clock.now == pytest.approx(3600)
+    assert gate._next["example-ats.test"] - clock.now == pytest.approx(7200)
+    gate.note_answer("api.example-week.test", 429, {"retry-after": str(7 * 86400)})
+    assert gate._paused_for("example-week.test") == pytest.approx(86400)
     assert gate._retry_after("90") == 90 and gate._retry_after("soon") is None
 
 
@@ -549,3 +558,102 @@ def test_a_failed_write_never_lifts_the_stop():
     gate.record_hold = broken
     send(gate, net, "https://www.example-cf.test/")
     assert gate._held_for("example-cf.test") > 0
+
+
+# -- checked against every sentence of /bot (2026-12-23, after Cloudflare's review) ------------------------------
+
+def test_a_byte_order_mark_does_not_hide_the_first_group():
+    # Some editors save robots.txt with one; the first line then read as an unknown field and its rules were lost.
+    assert not parse("\ufeffUser-agent: *\nDisallow: /\n").allows("/jobs")
+    assert parse("\ufeffUser-agent: *\nContent-Signal: search=no\nAllow: /\n").signal("search") == "no"
+    gate, _, net = make({"www.example-bom.test": (200, "\ufeffUser-agent: *\nDisallow: /\n", {})})
+    assert send(gate, net, "https://www.example-bom.test/jobs").headers["X-ACE-Gate"] == "robots" and pages(net) == []
+
+
+def test_a_path_is_the_same_path_however_it_is_percent_encoded():
+    for rule in ("/caf%C3%A9", "/caf%c3%a9", "/caf\u00e9"):
+        rules = parse(f"User-agent: *\nDisallow: {rule}\n")
+        assert not rules.allows("/caf%C3%A9/jobs") and not rules.allows("/caf%c3%a9/jobs")
+        assert rules.allows("/cafe/jobs")
+    assert not parse("User-agent: *\nDisallow: /~team\n").allows("/%7Eteam")
+    # An encoded slash is not a slash; an encoded star or dollar in a rule is that character, not a wildcard.
+    assert parse("User-agent: *\nDisallow: /a/b\n").allows("/a%2Fb")
+    literal = parse("User-agent: *\nDisallow: /file-%2A.html\nDisallow: /cost%24\n")
+    assert not literal.allows("/file-*.html") and literal.allows("/file-1.html")
+    assert not literal.allows("/cost$5") and literal.allows("/cost5")
+
+
+def test_the_name_in_directories_names_ace_too_and_other_bots_do_not():
+    assert not parse("User-agent: ace job reader\nDisallow: /\n").allows("/jobs")
+    assert not parse("User-agent: ACE/0.1\nDisallow: /\n").allows("/jobs")
+    assert parse("User-agent: acebot\nDisallow: /\n\nUser-agent: ace-crawler\nDisallow: /\n").allows("/jobs")
+
+
+@pytest.mark.parametrize(
+    "answer", [(429, {"retry-after": "3600"}), (403, {"cf-mitigated": "challenge"})], ids=["slow-down", "bot-check"]
+)
+def test_a_robots_request_that_waited_its_turn_does_not_go_once_the_site_said_stop(answer):
+    gate, clock, net = make({})
+    send(gate, net, "https://one.example-ats.test/a")
+    sent = len(net.sent)
+
+    def sleep_while_the_site_answers(seconds):
+        gate.note_answer("one.example-ats.test", *answer)
+        clock.sleep(seconds)
+
+    gate.sleep = sleep_while_the_site_answers
+    assert send(gate, net, "https://two.example-ats.test/b").status_code == 429
+    assert len(net.sent) == sent
+
+
+def test_a_robots_redirect_never_reaches_a_stopped_site():
+    gate, _, net = make({"careers.example.test": (301, "", {"location": "https://www.example-cf.test/robots.txt"})})
+    gate.note_answer("www.example-cf.test", 403, {"cf-mitigated": "challenge"})
+    assert send(gate, net, "https://careers.example.test/jobs").status_code == 429
+    assert [r.url.host for r in net.sent] == ["careers.example.test"]
+
+
+def test_a_stop_another_program_wrote_down_is_kept_within_seconds():
+    from datetime import datetime, timedelta, timezone
+
+    gate, clock, net = make({})
+    written, looks = {}, []
+
+    def look():
+        looks.append(clock.now)
+        for site, until in written.items():
+            gate.restore_hold(site, until, 1)
+
+    gate.read_stops = look
+    assert send(gate, net, "https://www.example-cf.test/a").status_code == 200
+    written["example-cf.test"] = datetime.now(timezone.utc) + timedelta(hours=20)
+    clock.now += polite.STOPS_FRESH_SECONDS
+    assert send(gate, net, "https://www.example-cf.test/b").headers["X-ACE-Gate"] == "bot-check"
+    assert pages(net) == ["https://www.example-cf.test/a"]
+    send(gate, net, "https://www.example-cf.test/c")
+    assert len(looks) == 2  # not asked again within STOPS_FRESH_SECONDS
+
+
+def test_stops_that_cannot_be_read_never_lift_its_own():
+    gate, _, net = make({})
+    gate.note_answer("www.example-cf.test", 403, {"cf-mitigated": "challenge"})
+
+    def broken():
+        raise RuntimeError("database away")
+
+    gate.read_stops = broken
+    assert send(gate, net, "https://www.example-cf.test/").headers["X-ACE-Gate"] == "bot-check" and net.sent == []
+
+
+def test_every_script_that_reads_sites_goes_through_the_gate():
+    from pathlib import Path
+    import re
+
+    reads = re.compile(r"urlopen\(|httpx\.(Client|get|post|request|stream)\(|build_default_source_dispatcher\(|find_board\b"
+                       r"|find_board_via_careers_page\b|\bdiagnose\b")
+    scripts = Path(__file__).resolve().parents[1] / "scripts"
+    readers = {path.name: path.read_text() for path in scripts.glob("*.py") if reads.search(path.read_text())}
+    assert {"run_scheduler.py", "register_network_boards.py", "discover_boards.py", "coverage_benchmark.py",
+            "collect_city_networks.py", "discover_sources.py", "probe_coverage.py"} <= set(readers)
+    assert [name for name, text in readers.items()
+            if "join_gate(SessionLocal)" not in text and "share_stops(gate" not in text] == []

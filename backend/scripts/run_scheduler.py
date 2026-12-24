@@ -66,7 +66,7 @@ from backend.app.adapters.simplify import (
 from backend.app.adapters.workday import PACE as WORKDAY_PACE
 from backend.app.adapters.workday import PAGE_PACE as WORKDAY_PAGE_PACE
 from backend.app.scheduling.holds import HOLDS
-from backend.app.scheduling.lasting_holds import checks_in_row, lasting_hold, remember_hold
+from backend.app.scheduling.lasting_holds import WORKDAY_SITES, share_stops
 from backend.app.scheduling.pace_record import remember_pace
 from backend.app.discovery.feed_links import (
     BOARDS_PER_RUN,
@@ -340,8 +340,7 @@ def main(
 
     # Workday's stop (a day after each bot check, kept through restarts) is the
     # gate's too, so no reader in this process reaches a Workday site during it.
-    # Every Workday career site, as the gate counts sites (polite.site_of).
-    install_polite_gate().share_hold(("myworkdayjobs.com", "myworkdaysite.com"), HOLDS["workday"])
+    install_polite_gate().share_hold(WORKDAY_SITES, HOLDS["workday"])
 
     settings = get_settings()
 
@@ -1232,64 +1231,16 @@ def main(
                 recovery.diagnosis.outcome,
             )
 
-    # A Workday bot check's day is written down the moment it starts and read
-    # back here, so a restart never lifts it (owner, 2026-12-02).
-    def record_workday_hold(until: datetime, count: int) -> None:
-        with SessionLocal.begin() as session:
-            if not remember_hold(
-                session, "workday", until=until, now=datetime.now(timezone.utc), checks_in_row=count
-            ):
-                LOGGER.warning("workday_hold_not_recorded reason=no_daily_record")
-
-    HOLDS["workday"].keep_lasting_with(record_workday_hold)
-
-    try:
-        with SessionLocal() as session:
-            held_until = lasting_hold(session, "workday", now=datetime.now(timezone.utc))
-            # Bot checks in a row double the next stop (owner, 2026-12-04).
-            HOLDS["workday"].resume_checks_in_row(
-                checks_in_row(session, "workday", now=datetime.now(timezone.utc))
-            )
-    except Exception:
-        # Not knowing must not start Workday early: the log says so, and the
-        # first bot check holds it again.
-        LOGGER.exception("workday_hold_unreadable")
-        held_until = None
-
-    if held_until is not None:
-        now = datetime.now(timezone.utc)
-        HOLDS["workday"].hold_lasting((held_until - now).total_seconds(), now=now, record=False)
-        LOGGER.info(
-            "workday_hold_resumed until=%s checks_in_row=%d",
-            held_until.isoformat(),
-            HOLDS["workday"].checks_in_row(),
-        )
-
-    # The polite gate's stops after a bot check on other sites survive a
-    # restart too, and a site that challenges again is left longer each time
-    # (2026-12-16: two sites were asked again within the hour after a release).
+    # A bot check's stop, Workday's day (owner, 2026-12-02) and any other
+    # site's, is written down the moment it starts, read back here so a
+    # restart never lifts it, and shared with the API while both run.
     from backend.app import polite
-    from backend.app.scheduling.lasting_holds import SITE_PREFIX, site_holds
 
     gate = polite.installed()
 
-    def record_site_hold(site: str, until: datetime, count: int) -> None:
-        with SessionLocal.begin() as session:
-            if not remember_hold(
-                session, SITE_PREFIX + site, until=until, now=datetime.now(timezone.utc), checks_in_row=count
-            ):
-                LOGGER.warning("polite_hold_not_recorded site=%s reason=no_daily_record", site)
-
     if gate is not None:
-        gate.record_hold = record_site_hold
-        try:
-            with SessionLocal() as session:
-                kept = site_holds(session, now=datetime.now(timezone.utc))
-        except Exception:
-            LOGGER.exception("polite_holds_unreadable")
-            kept = {}
-        resumed = sum(gate.restore_hold(site, until, count) for site, (until, count) in kept.items())
-        LOGGER.info("polite_holds_resumed held=%d remembered=%d", resumed, len(kept))
+        in_force, remembered = share_stops(gate, HOLDS["workday"], SessionLocal)
+        LOGGER.info("polite_holds_resumed held=%d remembered=%d", in_force, remembered)
 
     # Workday's paces climb only while Workday answers, up to this top: one
     # for its job API, one for its career sites' sitemaps and posting pages.

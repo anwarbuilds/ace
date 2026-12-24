@@ -44,7 +44,7 @@ from backend.app.coverage.companies import is_namesake
 
 
 # One name for every request ACE makes (backend/app/polite.py); robots.txt groups are matched on "ace".
-from backend.app.polite import USER_AGENT  # noqa: E402
+from backend.app.polite import USER_AGENT, parse as parse_robots  # noqa: E402
 
 TIMEOUT_SECONDS = 8.0
 
@@ -292,105 +292,6 @@ def _fetch_robots(
         return None
 
 
-def _robots_groups(
-    text: str,
-) -> dict[str, list[tuple[bool, str]]]:
-    """Parse robots.txt into user-agent -> [(allowed, pattern), ...].
-
-    Consecutive user-agent lines share the rules that follow them; a
-    user-agent line after a rule starts a new group.
-    """
-
-    groups: dict[str, list[tuple[bool, str]]] = {}
-
-    agents: list[str] = []
-
-    in_rules = False
-
-    for raw in text.splitlines():
-        line = raw.split(
-            "#",
-            1,
-        )[0].strip()
-
-        if ":" not in line:
-            continue
-
-        key, value = line.split(
-            ":",
-            1,
-        )
-
-        key = key.strip().lower()
-
-        value = value.strip()
-
-        if key == "user-agent":
-            if in_rules:
-                agents = []
-                in_rules = False
-
-            agents.append(
-                value.lower()
-            )
-
-            groups.setdefault(
-                value.lower(),
-                [],
-            )
-        elif key in (
-            "allow",
-            "disallow",
-        ):
-            in_rules = True
-
-            for agent in agents:
-                groups[agent].append(
-                    (
-                        key == "allow",
-                        value,
-                    )
-                )
-
-    return groups
-
-
-def _robots_match(
-    pattern: str,
-    target: str,
-) -> bool:
-    """Whether a robots.txt path pattern matches a path, per RFC 9309:
-    "*" is any run of characters and a trailing "$" anchors the end."""
-
-    anchored = pattern.endswith(
-        "$"
-    )
-
-    body = (
-        pattern[:-1]
-        if anchored
-        else pattern
-    )
-
-    regex = "^" + "".join(
-        ".*"
-        if character == "*"
-        else re.escape(
-            character
-        )
-        for character in body
-    ) + (
-        "$"
-        if anchored
-        else ""
-    )
-
-    return re.match(
-        regex,
-        target,
-    ) is not None
-
-
 def robots_allows(
     robots_text: str | None,
     url: str,
@@ -408,60 +309,25 @@ def robots_allows(
     if robots_text is None:
         return False
 
-    groups = _robots_groups(
-        robots_text
-    )
-
-    token = user_agent.split(
-        "/",
-        1,
-    )[0].strip().lower()
-
-    if token in groups:
-        rules = groups[token]
-    else:
-        rules = groups.get(
-            "*",
-            [],
-        )
-
     parts = urlsplit(
         url
     )
 
-    target = (parts.path or "/") + (
-        f"?{parts.query}"
-        if parts.query
-        else ""
+    # The polite gate's own reader, so ACE never answers this two ways.
+    return parse_robots(
+        robots_text,
+        user_agent.split(
+            "/",
+            1,
+        )[0].strip().lower(),
+    ).allows(
+        (parts.path or "/")
+        + (
+            f"?{parts.query}"
+            if parts.query
+            else ""
+        )
     )
-
-    best_length = -1
-
-    best_allowed = True
-
-    for allowed, pattern in rules:
-        # An empty Disallow is the old way of saying "nothing is off
-        # limits"; it is not a rule that matches everything.
-        if not pattern:
-            continue
-
-        if not _robots_match(
-            pattern,
-            target,
-        ):
-            continue
-
-        if len(pattern) > best_length or (
-            len(pattern) == best_length
-            and allowed
-        ):
-            best_length = len(
-                pattern
-            )
-
-            best_allowed = allowed
-
-    return best_allowed
 
 
 # Eightfold serves each tenant from a host the company chooses --

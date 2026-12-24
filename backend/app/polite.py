@@ -58,9 +58,21 @@ that cannot be reached, or a wait longer than ``MAX_WAIT_SECONDS``, gives a
 local 429 with Retry-After.
 
 Requests that are not reading someone's site pass untouched: ACE's own
-hosts, this machine, and authenticated calls made for the owner (Gmail,
-Google sign-in, the mail sender: they carry credentials or go to Google's
-account APIs).
+hosts, this machine, and the owner's own accounts (Gmail, Google sign-in,
+the mail sender), by host. Until 2026-12-23 any request carrying a
+credential passed; no reader sent one, but the rule was wider than its
+reason.
+
+Checked against every sentence of /bot on 2026-12-23, after Cloudflare's
+review named robots.txt, Content Signals and request rates. Found and
+closed: a robots.txt starting with a byte order mark lost its first group;
+a path written with other percent-encoding than the rule was allowed; a
+robots.txt request already waiting its turn still left after a "wait an
+hour" or a bot check, and followed a redirect into a stopped site; a
+Retry-After longer than an hour was cut to an hour; and the API's gate (the
+logos) did not know the scheduler's stops, Workday's included. ACE's
+programs now read each other's stops (``read_stops``,
+``scheduling/lasting_holds.py``).
 
 The gate wraps ``httpx.HTTPTransport.handle_request``, which every reader's
 client ends in, so no reader can go around it. ``install()`` runs once at
@@ -75,6 +87,7 @@ import email.utils
 import io
 import logging
 import re
+import string
 import threading
 import time
 import urllib.error
@@ -82,7 +95,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Callable
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
 
@@ -109,11 +122,15 @@ BOT_CHECK_HOLD_SECONDS = 24 * 3600
 BOT_CHECK_MAX_SECONDS = 30 * 24 * 3600
 
 # "Too many requests" (429) or "unavailable" (503): nothing more goes to that
-# site for as long as its Retry-After asks, at most an hour; a minute when it
-# names no time, doubling while such answers repeat.
+# site for as long as its Retry-After asks, at most a day; a minute when it
+# names no time, doubling up to an hour while such answers repeat.
 SLOW_DOWN_STATUSES = frozenset({429, 503})
 SLOW_DOWN_SECONDS = 60.0
 SLOW_DOWN_MAX_SECONDS = 3600.0
+RETRY_AFTER_MAX_SECONDS = 24 * 3600.0
+
+# How often a program looks for stops another of ACE's programs wrote down.
+STOPS_FRESH_SECONDS = 15.0
 
 ROBOTS_FRESH_SECONDS = 24 * 3600
 ROBOTS_STALE_LIMIT_SECONDS = 30 * 24 * 3600
@@ -122,17 +139,15 @@ ROBOTS_MAX_BYTES = 500 * 1024
 ROBOTS_REDIRECTS = 5
 ROBOTS_TIMEOUT = {"connect": 10.0, "read": 15.0, "write": 10.0, "pool": 10.0}
 
-# Hosts that are not someone else's site to read: ACE itself and Google's
-# account and Gmail APIs, used with the owner's own grant.
+# Hosts that are not someone else's site to read: ACE itself, and the owner's
+# own accounts at Google (sign-in, Gmail) and at the mail sender.
 EXEMPT_HOSTS = frozenset({
     "localhost", "127.0.0.1", "::1",
     "ace.opik.net",
     "gmail.googleapis.com", "www.googleapis.com", "oauth2.googleapis.com",
     "openidconnect.googleapis.com", "accounts.google.com",
+    "api.resend.com",
 })
-
-# Credentials mean a call made for the owner with their own key, not a read.
-CREDENTIAL_HEADERS = ("authorization", "x-api-key")
 
 # Second-level labels under which a registrable domain takes three labels.
 _TWO_LEVEL = frozenset({
@@ -163,7 +178,9 @@ class Rules:
 
     def allows(self, target: str) -> bool:
         best_length, best_allowed = -1, True
+        target = _same_spelling(target).replace("*", "%2A").replace("$", "%24")
         for allowed, pattern in self.rules:
+            pattern = _same_spelling(pattern)
             if not pattern or not _matches(pattern, target):
                 continue
             if len(pattern) > best_length or (len(pattern) == best_length and allowed):
@@ -178,9 +195,24 @@ class Rules:
 NO_RULES = Rules()
 
 
+_UNRESERVED = frozenset(string.ascii_letters + string.digits + "-._~")
+
+
+def _same_spelling(path: str) -> str:
+    """One spelling of a path (RFC 9309 2.2.2): '/caf%c3%a9' and '/café' are '/caf%C3%A9', '%7E' is '~'."""
+
+    def octet(found: re.Match) -> str:
+        character = chr(int(found.group(1), 16))
+        return character if character in _UNRESERVED else found.group(0).upper()
+
+    return quote(re.sub(r"%([0-9A-Fa-f]{2})", octet, path), safe=string.punctuation)
+
+
 def _matches(pattern: str, target: str) -> bool:
+    """Whether a rule covers a path, both in one spelling, the path's own '*' and '$' as '%2A' and '%24'."""
+
     anchored = pattern.endswith("$")
-    body = pattern[:-1] if anchored else pattern
+    body = (pattern[:-1] if anchored else pattern).replace("$", "%24")
     regex = "^" + "".join(".*" if c == "*" else re.escape(c) for c in body) + ("$" if anchored else "")
     return re.match(regex, target) is not None
 
@@ -199,7 +231,8 @@ def parse(text: str, token: str = TOKEN) -> Rules:
 
     Groups naming the same agent are merged (RFC 9309 2.2.1). Crawl-delay and
     Content-Signal lines belong to the group they sit in; a Content-Signal
-    before any group applies to everyone.
+    before any group applies to everyone. A byte order mark before the first
+    line is not part of it.
     """
 
     groups: list[tuple[list[str], list[tuple[bool, str]], list[float], list[tuple[str, str]]]] = []
@@ -207,7 +240,7 @@ def parse(text: str, token: str = TOKEN) -> Rules:
     current = None
     in_body = False
     everyone_signals: list[tuple[str, str]] = []
-    for raw in text.splitlines():
+    for raw in text.lstrip("\ufeff").splitlines():
         line = raw.split("#", 1)[0].strip()
         if ":" not in line:
             continue
@@ -239,7 +272,8 @@ def parse(text: str, token: str = TOKEN) -> Rules:
                 current[3].extend(_signals(value))
 
     def product(agent: str) -> str:
-        return agent.split("/", 1)[0].strip()
+        # "ACE", "ACE/0.1" and "ace job reader" (its name in directories) all name ACE; "acebot" does not.
+        return re.split(r"[^a-z0-9_-]", agent, maxsplit=1)[0]
 
     own = [g for g in groups if any(product(a) == token for a in g[0])]
     chosen = own or [g for g in groups if "*" in g[0]]
@@ -287,6 +321,9 @@ class Gate:
     _paused_until: dict[str, float] = field(default_factory=dict)
     _shared: dict[str, object] = field(default_factory=dict)
     _checks: dict[str, int] = field(default_factory=dict)
+    # Brings in the stops ACE's other programs wrote down (the scheduler's for the API, and back). None: only its own.
+    read_stops: Callable[[], None] | None = None
+    _stops_read_at: float | None = None
     # Where a site's stop is written down: (site, end on the wall clock, bot checks in a row). None: memory only.
     record_hold: Callable[[str, datetime, int], None] | None = None
     wall_clock: Callable[[], float] = time.time
@@ -298,9 +335,7 @@ class Gate:
     @staticmethod
     def exempt(request: httpx.Request) -> bool:
         host = (request.url.host or "").lower()
-        if host in EXEMPT_HOSTS or host.endswith(".localhost"):
-            return True
-        return any(name in request.headers for name in CREDENTIAL_HEADERS)
+        return host in EXEMPT_HOSTS or host.endswith(".localhost")
 
     # -- name and signature --------------------------------------------------
     def _identify(self, request: httpx.Request) -> None:
@@ -373,8 +408,11 @@ class Gate:
         url = origin + "/robots.txt"
         for _ in range(ROBOTS_REDIRECTS + 1):
             target = httpx.URL(url)
-            if not self._wait_turn(site_of(target.host or host), self.min_gap):
+            site = site_of(target.host or host)
+            if self._resting(site) or not self._wait_turn(site, self.min_gap):
                 return _Robots(None, now, None, "Its robots file could not be asked yet (ACE's turn was too far off).")
+            if self._resting(site):  # A stop or a "slow down" began while this waited its turn.
+                return _Robots(None, now, None, "Its robots file was not asked: the site wants ACE to wait.")
             request = httpx.Request("GET", target, headers={"Accept": "text/plain, */*"},
                                     extensions={"timeout": dict(ROBOTS_TIMEOUT)})
             self._identify(request)
@@ -429,6 +467,26 @@ class Gate:
             for site in sites:
                 self._shared[site] = hold
 
+    def _look_for_stops(self) -> None:
+        """Stops other programs of ACE wrote down, read again when the last look is older than STOPS_FRESH_SECONDS."""
+
+        if self.read_stops is None:
+            return
+        with self._lock:
+            now = self.clock()
+            if self._stops_read_at is not None and now - self._stops_read_at < STOPS_FRESH_SECONDS:
+                return
+            self._stops_read_at = now
+        try:
+            self.read_stops()
+        except Exception:  # Its own stops stand; the next look comes in STOPS_FRESH_SECONDS.
+            logger.warning("polite_stops_unreadable", exc_info=True)
+
+    def _resting(self, site: str) -> bool:
+        """Whether this site must not be asked at this moment: a stop, a platform's stop or a "slow down"."""
+
+        return bool(self._held_for(site) or self._shared_for(site) or self._paused_for(site))
+
     def _shared_for(self, site: str) -> float:
         hold = self._shared.get(site)
         return float(hold.remaining()) if hold is not None else 0.0  # type: ignore[attr-defined]
@@ -450,6 +508,7 @@ class Gate:
         self._identify(request)
         host = request.url.host or ""
         site = site_of(host)
+        self._look_for_stops()
         stop = self._not_now(request, site)
         if stop is not None:
             return stop
@@ -525,8 +584,10 @@ class Gate:
             with self._lock:
                 repeats = self._slowed.get(site, 0)
                 self._slowed[site] = repeats + 1
-                pause = asked if asked is not None else SLOW_DOWN_SECONDS * (2 ** min(repeats, 6))
-                pause = min(max(pause, self.min_gap), SLOW_DOWN_MAX_SECONDS)
+                if asked is not None:
+                    pause = min(max(asked, self.min_gap), RETRY_AFTER_MAX_SECONDS)
+                else:
+                    pause = min(SLOW_DOWN_SECONDS * (2 ** min(repeats, 6)), SLOW_DOWN_MAX_SECONDS)
                 now = self.clock()
                 self._next[site] = max(self._next.get(site, now), now + pause)
                 self._paused_until[site] = max(self._paused_until.get(site, 0.0), now + pause)
@@ -601,6 +662,7 @@ class Gate:
             return Decision(True), dict(request.headers)
         self._identify(request)
         site = site_of(request.url.host or "")
+        self._look_for_stops()
         if self._held_for(site) or self._shared_for(site):
             return Decision(False, "Stopped after a bot check.", "bot-check"), dict(request.headers)
         if self.original is None:
