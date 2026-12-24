@@ -348,3 +348,16 @@ Next.js Playwright tests, the 185-case extension rules test, lint, TypeScript
 and the production build pass. The browser suite covers anonymous API refusal,
 CSRF, safe return paths, session logout, provider unavailable states and
 extension pairing plus revocation.
+
+## Many people, step 1: private rows (December 24, branch `multi-user-20261224`, not live)
+
+- `backend/app/db/ownership.py` limits every ORM statement of a session to one person's rows on the 14 private tables
+  (`PrivateRow`), stamps new rows and refuses writes to anyone else's. Do not use text SQL or Core `Model.__table__`
+  statements on those tables without naming the person.
+- `guard.require_auth` names the person (`act_for`). A request session (`deps.get_session`) finds nothing private until then.
+  Background work with no person set acts for the owner; the Gmail monitor acts for each mailbox's person and resume scoring
+  runs once per person.
+- Role `member` is an invited person and reaches only `guard.MEMBER_PATHS`. Nothing creates a member yet: invitations are step 3.
+- Migration 0053 gives existing rows to the owner. `job_marks` is keyed by person and job. Its downgrade refuses while anyone
+  else has rows. An older image cannot write private rows on schema 0053, so a rollback needs the downgrade too.
+- `backend/tests/test_private_rows.py` calls every route as a second person. A new table must be sorted there.
